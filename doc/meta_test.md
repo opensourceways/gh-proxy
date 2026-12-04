@@ -7,7 +7,7 @@
 | 层 | 文件 | 依赖 | 默认执行 |
 |---|---|---|---|
 | 离线单测 | `tests/test_*.py` | 本地 Flask、临时桩 | CI 每次跑，必须全绿 |
-| 在线验证 | 无（见「已知缺口」） | GitHub 外网、私有仓库 token | 不进 CI |
+| 在线并发 | `tests/integration/` | 真实 gh-proxy 端点（`GH_PROXY_URL`）、worker 数 | 默认跳过，手工跑 |
 
 `app/main.py` 在 import 阶段会 `requests.get(ASSET_URL)` 拉首页与 favicon，
 离线用例必须在 `tests/conftest.py` 里先桩掉，否则 CI 直接连外网。
@@ -38,7 +38,11 @@ PYTHONPATH=$PWD pytest tests -q --cov=app --cov-report=term-missing
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
 pip install 'flask>=3,<4' 'requests>=2,<3' 'pytest>=8'
-PYTHONPATH=$PWD pytest tests -q
+PYTHONPATH=$PWD pytest tests -q          # 离线，CI 跑这个
+
+# 在线并发（需要集群内可达地址；不设 GH_PROXY_URL 会 skip）
+GH_PROXY_URL=http://gh-proxy.osinfra.cn GH_PROXY_WORKERS=4 \
+  PYTHONPATH=$PWD pytest tests/integration -m integration -q
 ```
 
 `PYTHONPATH` 必须是仓库根目录：`app/` 是命名空间包，conftest 依赖它导入 `app.main`。

@@ -57,6 +57,13 @@
 | S6.2 | `tests/test_handler.py::test_index_redirects_query_to_path` | 302 到 `/<url>` | 绿 |
 | S6.3 | `tests/test_handler.py::test_favicon_is_served` | 200 + `image/vnd.microsoft.icon` | 绿 |
 
+## C7 并发与 worker 饱和（在线）
+
+| 场景 | 用例 | 断言要点 | 状态 |
+|---|---|---|---|
+| S7.1 | `tests/integration/test_queue_limit.py::test_burst_over_workers_never_hangs` | workers+2 并发请求在预算内结束，状态 ∈ {200,504,502} | 在线 |
+| S7.2 | `tests/integration/test_queue_limit.py::test_service_recovers_after_burst` | 突发后 30s 内恢复 200 | 在线 |
+
 ## 已知缺口
 
 | 缺口 | 处理 |

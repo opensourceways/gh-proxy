@@ -29,4 +29,4 @@ jobs:
           pip install 'flask>=3,<4' 'requests>=2,<3' 'pytest>=8'
 
       - name: Run tests
-        run: pytest tests -q
+        run: pytest tests -q -m 'not integration'

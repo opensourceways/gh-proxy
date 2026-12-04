@@ -13,7 +13,7 @@ DOC_DIR = Path(__file__).resolve().parents[1] / "doc"
 DESIGN_DOC = DOC_DIR / "test_case_design.md"
 SCENARIO_DOC = DOC_DIR / "scenario_model.md"
 
-CASE_RE = re.compile(r"(tests/test_[a-z0-9_]+\.py)::(test_[a-z0-9_]+)")
+CASE_RE = re.compile(r"(tests/(?:integration/)?test_[a-z0-9_]+\.py)::(test_[a-z0-9_]+)")
 SCENARIO_RE = re.compile(r"^\| (S\d+\.\d+) ", re.MULTILINE)
 
 # M2：被测模块里控制行为、又被用例直接当期望值的常量
