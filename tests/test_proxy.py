@@ -1,0 +1,142 @@
+# -*- coding: utf-8 -*-
+"""代理层：透传、头处理、大小限制、Location 重写与异常兜底。"""
+
+# Third Party Libraries
+import pytest
+from requests.exceptions import StreamConsumedError
+
+
+class FakeUpstreamResponse:
+    """模拟 requests 的流式响应：consumed body 走 iter_slices，不触网。"""
+
+    def __init__(self, body=b"hello", status=200, headers=None):
+        import requests as _requests
+
+        self._content = body
+        self._content_consumed = True
+        self.status_code = status
+        self.headers = _requests.structures.CaseInsensitiveDict(headers or {})
+        self.raw = None
+
+from app import main as ghproxy
+
+
+@pytest.fixture
+def upstream(monkeypatch):
+    """记录每次 requests.request，按队列返回预设响应。"""
+    calls = []
+    responses = []
+
+    def fake_request(method=None, url=None, **kwargs):
+        calls.append({"method": method, "url": url, "headers": kwargs.get("headers")})
+        return responses.pop(0) if responses else FakeUpstreamResponse()
+
+    monkeypatch.setattr(ghproxy.requests, "request", fake_request)
+    return calls, responses
+
+
+def test_proxy_passes_through_body_status_and_headers(client, gh, upstream):
+    calls, responses = upstream
+    responses.append(
+        FakeUpstreamResponse(body=b"payload", status=206, headers={"X-From": "upstream"})
+    )
+
+    resp = client.get("/github.com/octocat/Hello-World/archive/master.zip")
+
+    assert resp.status_code == 206
+    assert resp.data == b"payload"
+    assert resp.headers["X-From"] == "upstream"
+    assert calls[0]["url"] == "https://github.com/octocat/Hello-World/archive/master.zip"
+
+
+def test_proxy_keeps_query_string(client, gh, upstream):
+    calls, _ = upstream
+
+    client.get("/github.com/octocat/Hello-World/archive/master.zip?token=t")
+
+    assert calls[0]["url"].endswith("?token=t")
+
+
+def test_proxy_strips_incoming_host_header(client, gh, upstream):
+    calls, _ = upstream
+
+    client.get(
+        "/github.com/octocat/Hello-World/archive/master.zip",
+        headers={"Host": "gh-proxy.example.com"},
+    )
+
+    assert "Host" not in (calls[0]["headers"] or {})
+
+
+def test_proxy_redirects_when_content_length_exceeds_limit(client, gh, upstream, monkeypatch):
+    calls, responses = upstream
+    monkeypatch.setattr(gh, "size_limit", 10)
+    responses.append(FakeUpstreamResponse(headers={"Content-Length": "100"}))
+
+    resp = client.get("/github.com/octocat/Hello-World/archive/master.zip")
+
+    assert resp.status_code == 302
+    assert resp.headers["Location"] == (
+        "https://github.com/octocat/Hello-World/archive/master.zip"
+    )
+
+
+def test_internal_location_is_rewritten_to_relative_proxy_path(client, gh, upstream):
+    calls, responses = upstream
+    responses.append(
+        FakeUpstreamResponse(
+            status=302,
+            headers={"Location": "https://github.com/octocat/Hello-World/releases/download/v1/a.zip"},
+        )
+    )
+
+    resp = client.get("/github.com/octocat/Hello-World/archive/master.zip")
+
+    assert resp.status_code == 302
+    assert resp.headers["Location"] == (
+        "/https://github.com/octocat/Hello-World/releases/download/v1/a.zip"
+    )
+
+
+def test_external_location_is_followed_once(client, gh, upstream):
+    calls, responses = upstream
+    responses.append(
+        FakeUpstreamResponse(status=302, headers={"Location": "https://example.com/asset.zip"})
+    )
+    responses.append(FakeUpstreamResponse(body=b"final"))
+
+    resp = client.get("/github.com/octocat/Hello-World/archive/master.zip")
+
+    assert resp.data == b"final"
+    assert [call["url"] for call in calls] == [
+        "https://github.com/octocat/Hello-World/archive/master.zip",
+        "https://example.com/asset.zip",
+    ]
+
+
+def test_upstream_error_becomes_500_with_message(client, gh, monkeypatch):
+    def boom(**kwargs):
+        raise RuntimeError("upstream down")
+
+    monkeypatch.setattr(ghproxy.requests, "request", boom)
+
+    resp = client.get("/github.com/octocat/Hello-World/archive/master.zip")
+
+    assert resp.status_code == 500
+    assert b"server error upstream down" in resp.data
+
+
+def test_iter_content_slices_consumed_body():
+    response = FakeUpstreamResponse(body=b"abcdef")
+
+    chunks = list(ghproxy.iter_content(response, chunk_size=3))
+
+    assert chunks == [b"abc", b"def"]
+
+
+def test_iter_content_rejects_consumed_stream():
+    response = FakeUpstreamResponse()
+    response._content = True
+
+    with pytest.raises(StreamConsumedError):
+        ghproxy.iter_content(response)

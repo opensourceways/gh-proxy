@@ -1,0 +1,66 @@
+# 测试用例设计（场景 × 用例 × 断言）
+
+矩阵把 [scenario_model.md](./scenario_model.md) 的每个场景落到具体用例。
+表格里的 `tests/xxx.py::test_xxx` 由 `tests/test_doc_traceability.py` 校验存在（M1），
+写错函数名会让 CI 变红。
+
+状态：`绿` = 离线用例，CI 每次跑通过。
+
+## C1 URL 识别
+
+| 场景 | 用例 | 断言要点 | 状态 |
+|---|---|---|---|
+| S1.1 | `tests/test_check_url.py::test_check_url_accepts_github_paths` | 5 类 URL 全部命中，author/repo 解析正确 | 绿 |
+| S1.2 | `tests/test_check_url.py::test_check_url_rejects_unknown_shapes` | 站外域、缺 repo、纯 host 全部 `False` | 绿 |
+| S1.2 | `tests/test_handler.py::test_invalid_path_is_rejected` | 403 `Invalid input.` | 绿 |
+
+## C2 访问控制
+
+| 场景 | 用例 | 断言要点 | 状态 |
+|---|---|---|---|
+| S2.1 | `tests/test_handler.py::test_black_list_blocks_repo` | 精确匹配 403 | 绿 |
+| S2.1 | `tests/test_handler.py::test_black_list_supports_wildcard_repo` | `*/repo` 403 | 绿 |
+| S2.2 | `tests/test_handler.py::test_white_list_blocks_unlisted_repo` | 白名单外 403 | 绿 |
+| S2.3 | `tests/test_handler.py::test_pass_list_redirects_instead_of_proxying` | 302 回原 URL，query 保留 | 绿 |
+
+## C3 代理语义
+
+| 场景 | 用例 | 断言要点 | 状态 |
+|---|---|---|---|
+| S3.1 | `tests/test_proxy.py::test_proxy_passes_through_body_status_and_headers` | 206 / 自定义头 / body 原样 | 绿 |
+| S3.2 | `tests/test_proxy.py::test_proxy_keeps_query_string` | 上游 URL 带 `?token=` | 绿 |
+| S3.3 | `tests/test_proxy.py::test_proxy_strips_incoming_host_header` | 转发头无 `Host` | 绿 |
+| S3.1 | `tests/test_proxy.py::test_iter_content_slices_consumed_body` | 10KB 分片逻辑：`b"abcdef"` → `[b"abc", b"def"]` | 绿 |
+
+## C4 重定向策略
+
+| 场景 | 用例 | 断言要点 | 状态 |
+|---|---|---|---|
+| S4.1 | `tests/test_handler.py::test_jsdelivr_redirects_blob_urls` | 302 到 `cdn.jsdelivr.net/gh/...@main/...` | 绿 |
+| S4.2 | `tests/test_handler.py::test_jsdelivr_redirects_raw_urls` | 302 到 jsDelivr，保留 `@ref` | 绿 |
+| S4.3 | `tests/test_proxy.py::test_proxy_redirects_when_content_length_exceeds_limit` | 302 回原 URL | 绿 |
+| S4.4 | `tests/test_proxy.py::test_internal_location_is_rewritten_to_relative_proxy_path` | `Location` 改成 `/<原 URL>` | 绿 |
+| S4.5 | `tests/test_proxy.py::test_external_location_is_followed_once` | 跟随一次，上游被调用两次 | 绿 |
+
+## C5 失败兜底
+
+| 场景 | 用例 | 断言要点 | 状态 |
+|---|---|---|---|
+| S5.1 | `tests/test_proxy.py::test_upstream_error_becomes_500_with_message` | 500 + `server error <原因>` | 绿 |
+| S5.2 | `tests/test_proxy.py::test_iter_content_rejects_consumed_stream` | 抛 `StreamConsumedError` | 绿 |
+
+## C6 首页与静态资源
+
+| 场景 | 用例 | 断言要点 | 状态 |
+|---|---|---|---|
+| S6.1 | `tests/test_handler.py::test_index_serves_landing_page` | 200 + 首页内容 | 绿 |
+| S6.2 | `tests/test_handler.py::test_index_redirects_query_to_path` | 302 到 `/<url>` | 绿 |
+| S6.3 | `tests/test_handler.py::test_favicon_is_served` | 200 + `image/vnd.microsoft.icon` | 绿 |
+
+## 已知缺口
+
+| 缺口 | 处理 |
+|---|---|
+| 真实 GitHub 链路、私有仓库 token、大文件 | 需外网与凭证，属在线用例；单测只验证逻辑 |
+| nginx / uWSGI 超时与 buffer | 属 `ascend-ci-deployment/manifests/gh-proxy`，部署层验证 |
+| `index.js`（CF Worker） | 独立实现，未纳入 |
