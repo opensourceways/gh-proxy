@@ -7,8 +7,6 @@ name: Integration (worker saturation)
 # 因此固定 runs-on: [self-hosted, dind-builder]，且只在 workflow_dispatch 触发，
 # 不在 PR / push 上自动跑（避免对生产做无意义的突发压测）。
 on:
-  push:
-    branches: [test/unit-tests-and-ci]  # 临时：验证 runner 可达性，验完删除
   workflow_dispatch:
     inputs:
       base_url:
