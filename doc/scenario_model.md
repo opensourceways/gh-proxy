@@ -87,10 +87,15 @@
 
 判定只锁“有结果、不挂死、能恢复”，不锁“必须几个 200”——那取决于 worker 释放速度与上游带宽。
 
+注意缓冲上限：nginx 默认 `uwsgi_buffering on`、`uwsgi_max_temp_file_size 1024m`，
+响应 ≤1GB 时 worker 把数据交给 nginx 就能回池；超过 1GB 会退化成同步转发，
+慢客户端重新钉住 worker。这条属部署层，单测测不到。
+
 ## 尚未覆盖的能力
 
 | 缺口 | 原因 |
 |---|---|
 | 真实上游链路（GitHub、release 大文件、私有仓库 token） | 需要外网与凭证，属于在线用例，不在单测范围 |
 | uWSGI / nginx 层的超时、buffer、`//` 折叠 | 属部署层（`ascend-ci-deployment/manifests/gh-proxy`），单测不覆盖 |
+| 响应 >1GB 时 nginx 停止缓冲、退化为同步 | `uwsgi_max_temp_file_size` 默认 1024m；需真实大文件验证，属部署层 |
 | `index.js`（Cloudflare Worker 版本） | 与 Python 版本是两套实现，本仓库的单测只覆盖 `app/main.py` |
