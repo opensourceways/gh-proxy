@@ -9,20 +9,29 @@ jobs:
   dind-builder:
     runs-on: [self-hosted, dind-builder]
     timeout-minutes: 2
-    steps: [{ run: echo "${{ runner.name }}" }]
+    steps:
+      - run: echo "${{ runner.name }}"
+
   dind-cpu8:
     runs-on: [self-hosted, dind-builder-runner-linux-amd64-cpu-8]
     timeout-minutes: 2
-    steps: [{ run: echo "${{ runner.name }}" }]
+    steps:
+      - run: echo "${{ runner.name }}"
+
   ubuntu-self:
     runs-on: [self-hosted, Linux, self-ubuntu-latest]
     timeout-minutes: 2
-    steps: [{ run: echo "${{ runner.name }}" }]
+    steps:
+      - run: echo "${{ runner.name }}"
+
   ai-develop:
     runs-on: [self-hosted, ai-develop-runner]
     timeout-minutes: 2
-    steps: [{ run: echo "${{ runner.name }}" }]
+    steps:
+      - run: echo "${{ runner.name }}"
+
   generic-self:
     runs-on: [self-hosted]
     timeout-minutes: 2
-    steps: [{ run: echo "${{ runner.name }}" }]
+    steps:
+      - run: echo "${{ runner.name }}"
