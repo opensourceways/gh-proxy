@@ -1,0 +1,32 @@
+name: Tests
+
+# 离线单测：门禁只看用例是否全绿（任何一条失败即红），覆盖率不参与准入。
+# app/main.py 在 import 阶段会拉 ASSET_URL 首页，tests/conftest.py 已桩掉 requests.get，
+# 所以这里不需要外网。
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install 'flask>=3,<4' 'requests>=2,<3' 'pytest>=8'
+
+      - name: Run tests
+        run: pytest tests -q -m 'not integration'

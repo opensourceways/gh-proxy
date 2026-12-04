@@ -1,0 +1,49 @@
+name: Integration (worker saturation)
+
+# 手动触发：对真实 gh-proxy 端点验证 worker 饱和与恢复。
+#
+# 为什么不用 GitHub 托管 runner：从外网访问 gh-proxy.osinfra.cn 会被华为 WAF 拦，
+# 实测返回 418（Set-Cookie: HWWAFSESTIME=...），必须在白名单网络内跑。
+# 因此固定 runs-on: [self-hosted, dind-builder]，且只在 workflow_dispatch 触发，
+# 不在 PR / push 上自动跑（避免对生产做无意义的突发压测）。
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: 'gh-proxy 地址'
+        default: 'https://gh-proxy.osinfra.cn'
+        required: true
+      workers:
+        description: 'UWSGI_PROCESSES（当前部署为 4）'
+        default: '4'
+        required: true
+      slow_path:
+        description: '用于压满 worker 的大文件路径'
+        default: '/github.com/astral-sh/uv/releases/download/0.4.18/uv-x86_64-unknown-linux-gnu.tar.gz'
+        required: true
+      burst_timeout:
+        description: '单个请求超时（秒）'
+        default: '90'
+        required: true
+
+jobs:
+  queue:
+    runs-on: [self-hosted, dind-builder]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install 'requests>=2,<3' 'pytest>=8'
+
+      - name: Queue and recovery
+        env:
+          GH_PROXY_URL: ${{ inputs.base_url }}
+          GH_PROXY_WORKERS: ${{ inputs.workers }}
+          GH_PROXY_SLOW_PATH: ${{ inputs.slow_path }}
+          GH_PROXY_BURST_TIMEOUT: ${{ inputs.burst_timeout }}
+        run: pytest tests/integration -m integration -q -rs
