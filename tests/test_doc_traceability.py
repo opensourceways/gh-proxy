@@ -75,3 +75,48 @@ def test_tests_do_not_use_subject_constants():
                 if re.search(r"\b" + re.escape(name) + r"\b", line) and "monkeypatch" not in line:
                     offenders.append(f"{path.name}:{lineno} {name}")
     assert not offenders, "期望值不能用被测常量: " + ", ".join(offenders)
+
+
+# ------------------------------------------------------------ M7 / M8
+
+REGRESSION_DOC = DOC_DIR / "regression_scenarios.md"
+REG_RE = re.compile(r"^## (REG-[GP]\d+)\b", re.MULTILINE)
+OBJECTIVE_FIELDS = ("触发条件：", "后果：", "不测的风险：")
+
+
+def _regression_blocks():
+    text = REGRESSION_DOC.read_text(encoding="utf-8")
+    matches = list(REG_RE.finditer(text))
+    blocks = {}
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        blocks[match.group(1)] = text[match.start():end]
+    return blocks
+
+
+def test_every_regression_has_objective():
+    """M7：每条 REG 必须有 Why 三行——触发条件 / 后果 / 不测的风险。"""
+    missing = {}
+    for reg, body in _regression_blocks().items():
+        if "- Why：" not in body:
+            missing[reg] = "缺少 Why 段"
+            continue
+        absent = [f for f in OBJECTIVE_FIELDS if f not in body]
+        if absent:
+            missing[reg] = "缺少 " + "、".join(absent)
+    assert not missing, f"M7 未写测试目标：{missing}"
+
+
+def test_pending_regressions_are_marked_as_such():
+    """M8：未修的缺陷（REG-P*）用例必须写“待补”，已闭环（REG-G*）不许写待补。"""
+    offenders = []
+    for reg, body in _regression_blocks().items():
+        has_case = "- 用例：" in body
+        pending = "待补" in body
+        if not has_case:
+            offenders.append(f"{reg} 没有 用例 行")
+        elif reg.startswith("REG-P") and not pending:
+            offenders.append(f"{reg} 是未修缺陷，用例应写“待补”")
+        elif reg.startswith("REG-G") and pending:
+            offenders.append(f"{reg} 已闭环，不该是“待补”")
+    assert not offenders, "REG 状态与用例不一致: " + ", ".join(offenders)

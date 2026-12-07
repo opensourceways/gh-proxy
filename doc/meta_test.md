@@ -22,6 +22,8 @@
 | M4 | **离线可重复**：用例不联网、不依赖顺序、不共享状态（`gh` fixture 每次复位白/黑/pass/jsdelivr） | 连续跑两遍结果一致 | 随机红 |
 | M5 | **门禁=全部用例通过**：CI 判据是 pytest 退出码，覆盖率不参与准入 | `.github/workflows/test.yaml` | 用数字掩盖漏测 |
 | M6 | **文档与用例同 PR** | 评审 diff | 文档过期 |
+| M7 | **缺陷有目标**：`regression_scenarios.md` 每条 `REG-*` 必须有 `- Why：` 且含三行——`触发条件：` / `后果：` / `不测的风险：` | 自动：`test_every_regression_has_objective` | 说不清为何而测的回归，删不删全靠猜 |
+| M8 | **状态与用例一致**：`REG-P*`（未修）必须写“待补”，`REG-G*`（已闭环）不许写“待补” | 自动：`test_pending_regressions_are_marked_as_such` | 未修缺陷挂个通过用例，等于假绿 |
 
 ## 覆盖率口径
 
