@@ -19,6 +19,10 @@ on:
     paths:
       - Dockerfile
       - .github/workflows/build-image.yaml
+  # 临时：pull_request 没触发（原因待查），用 push 到本分支直接跑一次
+  push:
+    branches:
+      - ci/build-image-buildkit
   workflow_dispatch:
     inputs:
       image_tag:
