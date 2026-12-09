@@ -13,8 +13,11 @@ WORKDIR /app
 # Make /app/* available to be imported by Python globally to better support several use cases like Alembic migrations.
 ENV PYTHONPATH=/app
 
-# Move the base entrypoint to reuse it
-RUN mv /entrypoint.sh /uwsgi-nginx-entrypoint.sh
+# Move the base entrypoint to reuse it。
+# 老底座（guysoft）把逻辑放在 /entrypoint.sh；新底座（tiangolo python3.12）已经
+# 拆成 /entrypoint.sh（薄包装）+ /uwsgi-nginx-entrypoint.sh（真实逻辑）。
+# 后者存在时不能再 mv，否则会把真实逻辑覆盖成自我调用，容器启动即 fork 递归。
+RUN if [ ! -f /uwsgi-nginx-entrypoint.sh ]; then mv /entrypoint.sh /uwsgi-nginx-entrypoint.sh; fi
 # Copy the entrypoint that will generate Nginx additional configs
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
