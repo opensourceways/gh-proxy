@@ -13,6 +13,12 @@ name: Build & Push gh-proxy image
 # 生产 Deployment 的 nodeSelector 也是 gh-proxy=true 的 x86 节点。单架构不需要
 # digest/merge 两步，直接推 tag。
 on:
+  # 临时：让 PR 上的改动能真实跑一次构建（手工触发只认默认分支上的 workflow，
+  # 而 master 目前没有任何 workflow）。验证完成后删掉这两行。
+  pull_request:
+    paths:
+      - Dockerfile
+      - .github/workflows/build-image.yaml
   workflow_dispatch:
     inputs:
       image_tag:
