@@ -20,7 +20,7 @@ on:
         type: string
         required: false
       base_image:
-        description: '基础镜像；留空用 Dockerfile 默认（docker.io，gy-006 拉不到，需先镜像到 SWR 再填）'
+        description: '基础镜像；留空用 CI 默认 m.docker.cn 镜像源（gy-006 可达），可覆盖成 SWR/docker.io'
         type: string
         required: false
 
@@ -130,11 +130,14 @@ jobs:
           INPUT_BASE_IMAGE: ${{ inputs.base_image }}
         run: |
           set -euo pipefail
-          base="${INPUT_BASE_IMAGE:-guysoft/uwsgi-nginx:python3.7}"
+          # gy-006 到 registry-1.docker.io 不通（实测 504），默认走 m.docker.cn 镜像源；
+          # Dockerfile 里的默认值仍是 docker.io，本地与上游构建不受影响。
+          base="${INPUT_BASE_IMAGE:-m.docker.cn/guysoft/uwsgi-nginx:python3.7}"
           echo "BASE_IMAGE=${base}" >> "$GITHUB_ENV"
           echo "使用 base_image=$base"
-          if [ -z "$INPUT_BASE_IMAGE" ] && ! curl -fsSI --max-time 10 https://registry-1.docker.io/v2/ >/dev/null 2>&1; then
-            echo "::error::本 runner 到 registry-1.docker.io 不通。先把基础镜像镜像到 SWR，再用 -f base_image=<SWR 地址> 重跑"
+          host=$(printf '%s' "$base" | cut -d/ -f1)
+          if ! curl -fsSI --max-time 10 "https://${host}/v2/" >/dev/null 2>&1; then
+            echo "::error::runner 到 ${host} 不通。用 -f base_image=<可达的镜像地址> 重跑（如 SWR 上的同镜像）"
             exit 1
           fi
 
