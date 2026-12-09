@@ -73,6 +73,20 @@ jobs:
           cache-from: type=gha,scope=gh-proxy-amd64
           cache-to: type=gha,mode=max,scope=gh-proxy-amd64
 
+      - name: Debug image entrypoint
+        run: |
+          set -euo pipefail
+          tag="${{ steps.r.outputs.image_tag }}"
+          img="${{ env.IMAGE_NAME }}:$tag"
+          docker run --rm --entrypoint sh "$img" -c '
+            echo "== /entrypoint.sh"; head -3 /entrypoint.sh
+            echo "== /uwsgi-nginx-entrypoint.sh"; head -5 /uwsgi-nginx-entrypoint.sh
+            echo "== bash"; command -v bash || echo "no bash"
+            echo "== start.sh"; ls -l /start.sh || true
+            echo "== id"; id
+            echo "== pids"; cat /sys/fs/cgroup/pids.max 2>/dev/null || true
+          '
+
       - name: Smoke test
         run: |
           set -euo pipefail
