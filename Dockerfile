@@ -1,4 +1,7 @@
-FROM guysoft/uwsgi-nginx:python3.7
+# 基础镜像可用 --build-arg BASE_IMAGE 换成镜像源：gy-006 到 registry-1.docker.io 不通，
+# 默认值保持不变以便本地与上游构建不受影响。
+ARG BASE_IMAGE=guysoft/uwsgi-nginx:python3.7
+FROM ${BASE_IMAGE}
 
 LABEL maintainer="hunshcn <hunsh.cn@gmail.com>"
 
