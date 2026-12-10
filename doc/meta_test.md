@@ -45,14 +45,18 @@
 | `test_registered_rows_declare_layer_gap` | 登记行要么有 `unit` 用例，要么写 `why_no_unit` | 缺单元层却不说明，误以为入口层已足够 |
 | `test_ci_workflow_runs_the_harness` | workflow 必须跑 `pytest tests`、`mutation_check.py`、`intent_matrix.py --check`，且在 `pull_request` 上触发 | 删掉某个 CI 步骤后测试仍绿，门禁静默失效 |
 
-## 入口层：自起服务
+## 入口层：全部走自起服务
 
-入口用例优先用 `tests/test_self_hosted.py`：`werkzeug.serving.make_server` 在
-127.0.0.1 起 gh-proxy 本体，用 `requests` 走真实 socket 打它；上游仍由假响应顶替
-（本仓库不联网、不测别人的部署）。
+没有“优先”一说：`tests/conftest.py` 的 `client` fixture 本身就是自起服务——
+`werkzeug.serving.make_server` 在 127.0.0.1 起 gh-proxy 本体，用例通过真实 socket 打它。
+所有用例都走这条路，不存在第二条。
 
-`client` fixture（Flask in-process test client）只用于不值得走 socket 的细粒度断言。
-两者都算入口层；缺单元层的登记行仍要写 `why_no_unit`。
+两个必须知道的点：
+
+- 用例 monkeypatch 的是 `ghproxy.requests.request`，而 `ghproxy.requests` 与 `requests`
+  是同一个模块对象，补丁会波及自起服务自己的出站请求；conftest 因此保存了
+  `_original_request`，自起服务只用它，确保测的是真实 HTTP 而不是被替换掉的假上游。
+- 上游仍由假响应顶替：本仓库不联网，也不测任何部署。
 
 ## ③ 改坏验证
 
