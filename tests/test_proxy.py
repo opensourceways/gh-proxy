@@ -35,6 +35,30 @@ def upstream(monkeypatch):
     return calls, responses
 
 
+# 意图：09
+@pytest.mark.parametrize("status,body", [(404, b"Not Found"), (401, b"Repository not found."), (403, b"Forbidden")])
+def test_upstream_http_error_is_passed_through(client, gh, upstream, status, body):
+    """上游的 404/401/403 必须原样透传：状态、body、Set-Cookie、Content-Type 都不许改。
+
+    401 是 git 智能 HTTP 对“仓库不存在”的正常回答（防枚举），代理不能把它改成 404。
+    """
+    _, responses = upstream
+    responses.append(
+        FakeUpstreamResponse(
+            body=body,
+            status=status,
+            headers={"Set-Cookie": "big=" + "x" * 4000, "Content-Type": "text/plain; charset=utf-8"},
+        )
+    )
+
+    resp = client.get("/github.com/octocat/Hello-World/archive/master.zip")
+
+    assert resp.status_code == status
+    assert resp.data == body
+    assert resp.headers["Set-Cookie"].startswith("big=")
+    assert resp.headers["Content-Type"].startswith("text/plain")
+
+
 # 意图：04
 def test_proxy_passes_through_body_status_and_headers(client, gh, upstream):
     calls, responses = upstream
@@ -120,7 +144,7 @@ def test_external_location_is_followed_once(client, gh, upstream):
     ]
 
 
-# 意图：09
+# 意图：12
 def test_upstream_error_becomes_500_with_message(client, gh, monkeypatch):
     def boom(**kwargs):
         raise RuntimeError("upstream down")

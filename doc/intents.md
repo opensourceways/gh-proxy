@@ -90,12 +90,16 @@
 - 来源：上游 issue #8 与 `size_limit` 注释
 - 状态：通过
 
-## INT-09 上游异常转 500 文本，不抛栈
+## INT-09 上游 HTTP 错误原样透传
 
-- 在哪：F6
-- 要保证：`requests` 抛异常时返回 `500` + `server error <msg>`，不把栈或空响应给客户端
-- 为什么：抛栈会被 nginx 记成 upstream 错误，客户端拿到无法解释的断连
-- 来源：https://github.com/opensourceways/gh-proxy/issues/2
+- 在哪：F3，`proxy()` 的 `Response(..., status=r.status_code)`
+- 要保证：上游返回的 404/401/403/5xx 状态、body、`Set-Cookie`/`Content-Type` 原样给客户端；
+  代理不猜测“不存在的仓库该是 404 还是 401”；只改写 `Location`（见 INT-06）
+- 为什么：401 与 404 的区别由 GitHub 决定——git 智能 HTTP 对不存在的仓库故意返回 401
+  （`Repository not found.`）以防枚举私有仓库；代理想象一个状态码，客户端就无法区分
+  “仓库不存在”“需要认证”“代理挂了”
+- 来源：https://github.com/opensourceways/ascend-ci-deployment/issues/2478
+  （4k 缓冲把 401/404 的 4.6KB 响应头吞成 502）
 - 状态：通过
 
 ## INT-10 首页与 favicon 可用
@@ -113,3 +117,13 @@
 - 为什么：静默空响应会让客户端拿到 0 字节却以为成功
 - 来源：上游 `app/main.py` 的 `iter_content`
 - 状态：通过
+
+## INT-12 拿不到上游响应时由代理返回错误
+
+- 在哪：F6，`proxy()` 的 `except Exception`
+- 要保证：`requests` 抛异常时返回 500 + `server error <msg>`，不抛栈、不伪装成 200
+- 为什么：抛栈会被 nginx 记成 upstream 错误、客户端拿到无法解释的断连；返回 200 会让
+  客户端把被截断的 body 当成成功
+- 来源：https://github.com/opensourceways/gh-proxy/issues/2
+- 状态：通过
+- 待定：语义上 502（Bad Gateway）更准确，改成 502 属对外行为变更，需要单独评估
