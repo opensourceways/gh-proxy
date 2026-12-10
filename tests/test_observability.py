@@ -249,6 +249,9 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(len(recs), 1)
         self.assertEqual(recs[0]['status'], 500)
         self.assertEqual(recs[0]['outcome'], 'upstream_error')
+        # Response(...) 构造失败时也要释放上游响应，不能只关 Session
+        self.assertTrue(self.fake.closed)
+        self.assertTrue(self.session.closed)
 
     def test_log_line_is_ascii_safe(self):
         buf = io.StringIO()
@@ -285,6 +288,7 @@ class PhaseInstrumentationTest(unittest.TestCase):
         server = HTTPServer(('127.0.0.1', 0), Handler)
         worker = threading.Thread(target=server.handle_request)
         worker.start()
+        main._reset_phases()
         try:
             resp, session, header_s = main._session_request(
                 method='GET',

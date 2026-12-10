@@ -5,6 +5,10 @@ FROM ${BASE_IMAGE}
 
 LABEL maintainer="hunshcn <hunsh.cn@gmail.com>"
 
+# 注意：app/main.py 的分阶段计时（O3）耦合了 requests / urllib3 的内部结构：
+#   requests.HTTPAdapter.init_poolmanager、urllib3.PoolManager.pool_classes_by_scheme、
+#   HTTPSConnection.connect 内部调用 _new_conn。
+# 升级 flask/requests/urllib3 后需跑 tests/test_observability.py，确认 phases 仍有值。
 RUN pip install flask requests
 
 COPY ./app /app

@@ -80,6 +80,7 @@ def _worker_id():
 
 
 def _client_ip():
+    """XFF 可被客户端伪造，仅用于排障；可信来源需由 nginx 注入（#3271）。"""
     forwarded = request.headers.get('X-Forwarded-For', '')
     if forwarded:
         return forwarded.split(',')[0].strip()[:64]
@@ -206,7 +207,6 @@ def _session_request(**kwargs):
     adapter = _TimedAdapter()
     session.mount('https://', adapter)
     session.mount('http://', adapter)
-    _reset_phases()
     started = time.perf_counter()
     try:
         resp = session.request(**kwargs)
@@ -480,6 +480,7 @@ def proxy(u, allow_redirects=False, hop=0):
         if key.lower() in ('host', REQUEST_ID_HEADER.lower()):
             r_headers.pop(key)
     r_headers[REQUEST_ID_HEADER] = rid
+    r = None
     session = None
     phase_started = time.perf_counter()
     _reset_phases()
@@ -546,6 +547,9 @@ def proxy(u, allow_redirects=False, hop=0):
             g.phases = _collect_phases(time.perf_counter() - phase_started)
         g.outcome = 'upstream_connect_error' if isinstance(e, ConnectionError) else 'upstream_error'
         g.error = type(e).__name__
+        # 响应已拿到但后续（读 headers、构造 Response）抛异常时，Session.close()
+        # 关不掉已 checkout 的连接，需要显式关闭响应。
+        _close_quietly(r)
         _close_quietly(session)
         headers['content-type'] = 'text/html; charset=UTF-8'
         return Response('server error ' + str(e), status=500, headers=headers)
