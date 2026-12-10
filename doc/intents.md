@@ -127,3 +127,14 @@
 - 来源：https://github.com/opensourceways/gh-proxy/issues/2
 - 状态：通过
 - 待定：语义上 502（Bad Gateway）更准确，改成 502 属对外行为变更，需要单独评估
+
+## INT-13 真实上游的 401/404 语义原样透传
+
+- 在哪：F3，`proxy()` 的透传路径（INT-09 的真实上游版本）
+- 要保证：对真实 github.com，不存在的仓库在 `info/refs` 上得到 401、在 raw 路径上得到 404，
+  状态与上游文案原样到达客户端（401 文案会随 User-Agent/凭据变化，实测本机是
+  `Invalid username or token...`、线上部署是 `Repository not found.`）
+- 为什么：离线用例用假响应证明了“不改状态码”，但 401/404 到底由谁决定、GitHub 会不会
+  在某些路径上返回重定向，只有真上游能证明；写死成 404 的实现在离线层可能全绿
+- 来源：https://github.com/opensourceways/gh-proxy/issues/1（O3 实测）
+- 状态：在线通过

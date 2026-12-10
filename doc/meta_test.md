@@ -58,6 +58,18 @@
   `_original_request`，自起服务只用它，确保测的是真实 HTTP 而不是被替换掉的假上游。
 - 上游仍由假响应顶替：本仓库不联网，也不测任何部署。
 
+## 在线层
+
+`tests/test_online.py`，标 `@pytest.mark.online`：**自起 gh-proxy + 真实上游 github.com**。
+
+- 不打任何部署实例，测的仍是自己；
+- 默认不跑：CI 用 `-m 'not integration and not online'` 排除；手动 `pytest tests/test_online.py -q`；
+- 对应意图的状态写「在线通过」，`scripts/intent_matrix.py --check` 仍要求它至少有一条用例。
+
+在线层能证明、离线层证明不了的两件事：真实上游的 401/404 语义（谁来定状态码），
+以及 GitHub 的 401 文案随 User-Agent/凭据变化（本机 `Invalid username or token...`，
+线上部署 `Repository not found.`）——所以断言写“是上游文案”，不写固定句子。
+
 ## ③ 改坏验证
 
 ```bash
