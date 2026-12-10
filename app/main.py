@@ -3,17 +3,21 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
 
 import requests
 from flask import Flask, Response, g, redirect, request
+from requests.adapters import HTTPAdapter
 from requests.exceptions import (
     ChunkedEncodingError,
     ContentDecodingError, ConnectionError, StreamConsumedError)
 from requests.utils import (
     stream_decode_response_unicode, iter_slices, CaseInsensitiveDict)
+from urllib3.connection import HTTPConnection, HTTPSConnection
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 from urllib3.exceptions import (
     DecodeError, ReadTimeoutError, ProtocolError)
 from urllib.parse import quote, urlsplit
@@ -109,6 +113,109 @@ def _write_access_log(fields):
         pass
 
 
+def _close_quietly(obj):
+    try:
+        if obj is not None:
+            obj.close()
+    except Exception:
+        pass
+
+
+# O3 分阶段耗时。DNS 与 TCP 建连在 urllib3 里绑定在一次 socket.create_connection
+# 中，合并为 connect；TLS 用 connect() 总耗时减去 TCP 部分近似（urllib3 不单独暴露握手）。
+_phase_local = threading.local()
+
+
+def _reset_phases():
+    _phase_local.phases = {}
+
+
+def _record_phase(name, seconds):
+    phases = getattr(_phase_local, 'phases', None)
+    if phases is None:
+        phases = {}
+        _phase_local.phases = phases
+    phases[name] = phases.get(name, 0.0) + seconds
+
+
+def _collect_phases(header_s):
+    phases = getattr(_phase_local, 'phases', None) or {}
+    connect_s = phases.get('connect_s', 0.0)
+    tls_s = phases.get('tls_s', 0.0)
+    return {
+        'connect_ms': round(connect_s * 1000, 1),
+        'tls_ms': round(tls_s * 1000, 1),
+        # 请求发出 -> 收到响应头，扣除建连与握手，避免与上面两段重复计时
+        'ttfb_ms': round(max(0.0, header_s - connect_s - tls_s) * 1000, 1),
+    }
+
+
+class _TimedHTTPConnection(HTTPConnection):
+    def _new_conn(self):
+        started = time.perf_counter()
+        try:
+            return super()._new_conn()
+        finally:
+            _record_phase('connect_s', time.perf_counter() - started)
+
+
+class _TimedHTTPSConnection(HTTPSConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._tcp_s = 0.0
+
+    def _new_conn(self):
+        started = time.perf_counter()
+        try:
+            return super()._new_conn()
+        finally:
+            self._tcp_s = time.perf_counter() - started
+            _record_phase('connect_s', self._tcp_s)
+
+    def connect(self):
+        started = time.perf_counter()
+        try:
+            super().connect()
+        finally:
+            # urllib3 把 TCP 与 TLS 都放在 connect() 里，TLS 取差值近似
+            _record_phase('tls_s', max(0.0, time.perf_counter() - started - self._tcp_s))
+
+
+class _TimedHTTPConnectionPool(HTTPConnectionPool):
+    ConnectionCls = _TimedHTTPConnection
+
+
+class _TimedHTTPSConnectionPool(HTTPSConnectionPool):
+    ConnectionCls = _TimedHTTPSConnection
+
+
+class _TimedAdapter(HTTPAdapter):
+    def init_poolmanager(self, *args, **kwargs):
+        super().init_poolmanager(*args, **kwargs)
+        classes = dict(self.poolmanager.pool_classes_by_scheme)
+        classes.update({'http': _TimedHTTPConnectionPool, 'https': _TimedHTTPSConnectionPool})
+        self.poolmanager.pool_classes_by_scheme = classes
+
+
+def _session_request(**kwargs):
+    """每个请求一个 Session（与 requests.request 一致，不复用连接），挂载计时适配器。
+
+    返回 (response, session, 到响应头的耗时)，调用方负责关闭 session。
+    """
+    session = requests.Session()
+    adapter = _TimedAdapter()
+    session.mount('https://', adapter)
+    session.mount('http://', adapter)
+    _reset_phases()
+    started = time.perf_counter()
+    try:
+        resp = session.request(**kwargs)
+    except Exception:
+        _close_quietly(session)
+        raise
+    return resp, session, time.perf_counter() - started
+
+
 @app.before_request
 def _init_request_context():
     rid = request.headers.get(REQUEST_ID_HEADER, '')
@@ -124,6 +231,7 @@ def _init_request_context():
     g.hops = 0
     g.streaming = False
     g.bodyless = False
+    g.phases = None
 
 
 @app.after_request
@@ -148,6 +256,7 @@ def _log_access(response):
         'truncated': False,
         'hops': g.get('hops', 0),
         'duration_ms': int((time.monotonic() - g.get('started_at', time.monotonic())) * 1000),
+        'phases': g.get('phases'),
         'worker': _worker_id(),
         'client_ip': _client_ip(),
     })
@@ -218,13 +327,15 @@ class AccessLogStream(object):
     用普通可迭代对象显式实现 close()，才能真正兜住“一条日志都没有”的场景。
     """
 
-    def __init__(self, resp, fields, content_length, started_at):
+    def __init__(self, resp, fields, content_length, started_at, session=None):
         self._resp = resp
         self._iter = iter_content(resp, chunk_size=CHUNK_SIZE)
         self._fields = fields
         self._content_length = content_length
         self._started_at = started_at
+        self._session = session
         self._sent = 0
+        self._read_s = 0.0
         self._outcome = 'ok'
         self._error = None
         self._done = False
@@ -233,21 +344,26 @@ class AccessLogStream(object):
         return self
 
     def __next__(self):
+        started = time.perf_counter()
         try:
             chunk = next(self._iter)
         except StopIteration:
+            self._read_s += time.perf_counter() - started
             self._finish()
             raise
         except (ChunkedEncodingError, ContentDecodingError, ConnectionError) as e:
+            self._read_s += time.perf_counter() - started
             self._outcome = 'upstream_reset'
             self._error = type(e).__name__
             self._finish()
             raise
         except Exception as e:
+            self._read_s += time.perf_counter() - started
             self._outcome = 'upstream_error'
             self._error = type(e).__name__
             self._finish()
             raise
+        self._read_s += time.perf_counter() - started
         self._sent += len(chunk)
         return chunk
 
@@ -270,10 +386,10 @@ class AccessLogStream(object):
         truncated = self._content_length is not None and self._sent < self._content_length
         if truncated and self._outcome == 'ok':
             self._outcome = 'upstream_truncated'
-        try:
-            self._resp.close()
-        except Exception:
-            pass
+        _close_quietly(self._resp)
+        _close_quietly(self._session)
+        phases = dict(self._fields.get('phases') or {})
+        phases['transfer_ms'] = round(self._read_s * 1000, 1)
         fields = dict(self._fields)
         fields.update({
             'outcome': self._outcome,
@@ -282,6 +398,7 @@ class AccessLogStream(object):
             'content_length': self._content_length,
             'truncated': truncated,
             'duration_ms': int((time.monotonic() - self._started_at) * 1000),
+            'phases': phases,
         })
         _write_access_log(fields)
 
@@ -363,13 +480,19 @@ def proxy(u, allow_redirects=False, hop=0):
         if key.lower() in ('host', REQUEST_ID_HEADER.lower()):
             r_headers.pop(key)
     r_headers[REQUEST_ID_HEADER] = rid
+    session = None
+    phase_started = time.perf_counter()
+    _reset_phases()
     try:
         url = u + request.url.replace(request.base_url, '', 1)
         if url.startswith('https:/') and not url.startswith('https://'):
             url = 'https://' + url[7:]
         host, path = _safe_target(url)
         g.upstream_host, g.upstream_path = host, path
-        r = requests.request(method=method, url=url, data=request.data, headers=r_headers, stream=True, allow_redirects=allow_redirects)
+        r, session, header_s = _session_request(
+            method=method, url=url, data=request.data, headers=r_headers,
+            stream=True, allow_redirects=allow_redirects)
+        g.phases = _collect_phases(header_s)
         headers = dict(r.headers)
 
         raw_content_length = r.headers.get('Content-Length')
@@ -380,6 +503,8 @@ def proxy(u, allow_redirects=False, hop=0):
 
         if content_length is not None and content_length > size_limit:
             g.kind = 'redirect'
+            _close_quietly(r)
+            _close_quietly(session)
             return redirect(u + request.url.replace(request.base_url, '', 1))
 
         if 'Location' in r.headers:
@@ -387,6 +512,8 @@ def proxy(u, allow_redirects=False, hop=0):
             if check_url(_location):
                 headers['Location'] = '/' + _location
             else:
+                _close_quietly(r)
+                _close_quietly(session)
                 return proxy(_location, True, hop + 1)
 
         # HEAD/1xx/204/304 不会发送响应体，Werkzeug 会丢弃返回的迭代器，
@@ -394,10 +521,8 @@ def proxy(u, allow_redirects=False, hop=0):
         # 由 after_request 记一条日志（bytes_sent=0）。
         if method == 'HEAD' or r.status_code < 200 or r.status_code in (204, 304):
             g.bodyless = True
-            try:
-                r.close()
-            except Exception:
-                pass
+            _close_quietly(r)
+            _close_quietly(session)
             return Response(iter(()), headers=headers, status=r.status_code)
 
         stream = AccessLogStream(r, {
@@ -410,14 +535,18 @@ def proxy(u, allow_redirects=False, hop=0):
             'hops': hop,
             'worker': worker,
             'client_ip': client_ip,
-        }, content_length, started_at)
+            'phases': g.phases,
+        }, content_length, started_at, session)
         response = Response(stream, headers=headers, status=r.status_code)
         # 构造成功后再标记为流式，避免构造失败时 500 响应被 after_request 跳过日志
         g.streaming = True
         return response
     except Exception as e:
+        if g.get('phases') is None:
+            g.phases = _collect_phases(time.perf_counter() - phase_started)
         g.outcome = 'upstream_connect_error' if isinstance(e, ConnectionError) else 'upstream_error'
         g.error = type(e).__name__
+        _close_quietly(session)
         headers['content-type'] = 'text/html; charset=UTF-8'
         return Response('server error ' + str(e), status=500, headers=headers)
 

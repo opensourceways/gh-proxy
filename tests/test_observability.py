@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""gh-proxy 可观测性（O1/O2）回归用例。
+"""gh-proxy 可观测性（O1/O2/O3）回归用例。
 
 运行：python3 -m unittest discover -s tests -v
 """
@@ -58,20 +58,34 @@ class FakeResp(object):
         self.closed = True
 
 
+class FakeSession(object):
+    def __init__(self, resp):
+        self.resp = resp
+        self.closed = False
+
+    def request(self, **kwargs):
+        return self.resp
+
+    def close(self):
+        self.closed = True
+
+
 class ObservabilityTest(unittest.TestCase):
     def setUp(self):
         self.client = main.app.test_client()
-        self._orig_request = main.requests.request
+        self._orig_session_request = main._session_request
         self.fake = None
+        self.session = None
         self.upstream_headers = None
-        main.requests.request = self._fake_request
+        main._session_request = self._fake_session_request
 
     def tearDown(self):
-        main.requests.request = self._orig_request
+        main._session_request = self._orig_session_request
 
-    def _fake_request(self, **kwargs):
+    def _fake_session_request(self, **kwargs):
         self.upstream_headers = kwargs.get('headers')
-        return self.fake
+        self.session = FakeSession(self.fake)
+        return self.fake, self.session, 0.001
 
     @staticmethod
     def _records(buf):
@@ -131,6 +145,20 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(recs[0]['outcome'], 'ok')
         self.assertEqual(recs[0]['bytes_sent'], 3)
         self.assertFalse(recs[0]['truncated'])
+        self.assertEqual(
+            set(recs[0]['phases']),
+            {'connect_ms', 'tls_ms', 'ttfb_ms', 'transfer_ms'})
+        self.assertTrue(self.session.closed)
+
+    def test_collect_phases_subtracts_connect_and_tls(self):
+        main._phase_local.phases = {'connect_s': 0.010, 'tls_s': 0.020}
+        phases = main._collect_phases(0.100)
+        self.assertEqual(phases, {'connect_ms': 10.0, 'tls_ms': 20.0, 'ttfb_ms': 70.0})
+
+    def test_collect_phases_without_connection_is_all_ttfb(self):
+        main._phase_local.phases = {}
+        phases = main._collect_phases(0.050)
+        self.assertEqual(phases, {'connect_ms': 0.0, 'tls_ms': 0.0, 'ttfb_ms': 50.0})
 
     def test_short_body_is_truncated(self):
         self.fake = FakeResp([b'abc'], content_length=10)
@@ -158,6 +186,8 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(recs[0]['bytes_sent'], 0)
         self.assertEqual(recs[0]['content_length'], 3)
         self.assertTrue(self.fake.closed)
+        self.assertTrue(self.session.closed)
+        self.assertEqual(set(recs[0]['phases']), {'connect_ms', 'tls_ms', 'ttfb_ms'})
 
     def test_upstream_304_is_logged_once(self):
         self.fake = FakeResp([], status=304, headers={'ETag': '"x"'})
@@ -187,6 +217,7 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(recs[0]['outcome'], 'client_disconnect')
         self.assertEqual(recs[0]['bytes_sent'], 0)
         self.assertTrue(self.fake.closed)
+        self.assertTrue(self.session.closed)
 
     def test_stream_closed_midway_is_logged(self):
         self.fake = FakeResp([b'abc', b'def'], content_length=6)
@@ -226,6 +257,54 @@ class ObservabilityTest(unittest.TestCase):
         line = buf.getvalue().strip()
         self.assertTrue(line.isascii())
         self.assertEqual(json.loads(line)['path'], '/\u4e0b\u8f7d/x.zip')
+
+
+class PhaseInstrumentationTest(unittest.TestCase):
+    def test_timed_adapter_uses_timed_pools(self):
+        adapter = main._TimedAdapter()
+        adapter.init_poolmanager(10, 10)
+        classes = adapter.poolmanager.pool_classes_by_scheme
+        self.assertIs(classes['http'], main._TimedHTTPConnectionPool)
+        self.assertIs(classes['https'], main._TimedHTTPSConnectionPool)
+
+    def test_connect_and_ttfb_against_local_server(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import threading
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = b'x' * 10
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(('127.0.0.1', 0), Handler)
+        worker = threading.Thread(target=server.handle_request)
+        worker.start()
+        try:
+            resp, session, header_s = main._session_request(
+                method='GET',
+                url='http://127.0.0.1:%d/x' % server.server_port,
+                stream=True,
+                proxies={'http': None, 'https': None},
+            )
+            try:
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(resp.content, b'x' * 10)
+            finally:
+                resp.close()
+                session.close()
+        finally:
+            worker.join(5)
+            server.server_close()
+        phases = main._collect_phases(header_s)
+        self.assertGreater(phases['connect_ms'], 0)
+        self.assertEqual(phases['tls_ms'], 0)
+        self.assertGreaterEqual(phases['ttfb_ms'], 0)
 
 
 if __name__ == '__main__':
