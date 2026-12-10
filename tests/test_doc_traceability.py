@@ -226,6 +226,7 @@ def test_ci_workflow_runs_the_harness():
         "pytest tests",
         "scripts/mutation_check.py",
         "scripts/intent_matrix.py --check",
+        "tests/test_online.py",
     )
     missing = [step for step in required if step not in workflow]
     assert not missing, f"CI workflow 没有跑这些步骤：{missing}"

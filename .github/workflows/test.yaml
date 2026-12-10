@@ -38,3 +38,23 @@ jobs:
       # 与 git-cdn 同形态：只报问题、不落盘（标了「通过」却没有用例就红）
       - name: Intent matrix check
         run: python scripts/intent_matrix.py --check
+
+  online:
+    name: 在线层（自起服务 + 真实上游）
+    # 按需：跟着 PR 走；上游抖动导致的红，重跑确认后再判断
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install 'flask>=3,<4' 'requests>=2,<3' 'pytest>=8'
+
+      - name: Run online tests
+        run: pytest tests/test_online.py -q
