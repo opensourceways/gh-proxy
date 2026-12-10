@@ -1,8 +1,14 @@
 # -*- coding: utf-8 -*-
+import json
+import os
 import re
+import sys
+import time
+import uuid
+from datetime import datetime, timezone
 
 import requests
-from flask import Flask, Response, redirect, request
+from flask import Flask, Response, g, redirect, request
 from requests.exceptions import (
     ChunkedEncodingError,
     ContentDecodingError, ConnectionError, StreamConsumedError)
@@ -10,7 +16,12 @@ from requests.utils import (
     stream_decode_response_unicode, iter_slices, CaseInsensitiveDict)
 from urllib3.exceptions import (
     DecodeError, ReadTimeoutError, ProtocolError)
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
+
+try:
+    import uwsgi
+except ImportError:
+    uwsgi = None
 
 # config
 # 分支文件使用jsDelivr镜像的开关，0为关闭，默认关闭
@@ -51,9 +62,98 @@ exp5 = re.compile(r'^(?:https?://)?gist\.(?:githubusercontent|github)\.com/(?P<a
 
 requests.sessions.default_headers = lambda: CaseInsensitiveDict()
 
+REQUEST_ID_HEADER = 'X-Request-Id'
+REQUEST_ID_RE = re.compile(r'^[A-Za-z0-9._-]{1,64}$')
+
+
+def _worker_id():
+    if uwsgi is not None:
+        try:
+            return uwsgi.worker_id()
+        except Exception:
+            pass
+    return os.getpid()
+
+
+def _client_ip():
+    forwarded = request.headers.get('X-Forwarded-For', '')
+    if forwarded:
+        return forwarded.split(',')[0].strip()[:64]
+    return (request.remote_addr or '')[:64]
+
+
+def _safe_target(url):
+    """只保留 host 和 path，避免把 userinfo、query 里的 token 写进日志。"""
+    try:
+        parts = urlsplit(url)
+        return (parts.hostname or '')[:255], parts.path[:512]
+    except Exception:
+        return '', ''
+
+
+def _set_upstream(url):
+    g.upstream_host, g.upstream_path = _safe_target(url)
+
+
+def _write_access_log(fields):
+    payload = {
+        'ts': datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z'),
+    }
+    payload.update(fields)
+    try:
+        sys.stdout.write(json.dumps(payload, ensure_ascii=False, separators=(',', ':')) + '\n')
+        sys.stdout.flush()
+    except Exception:
+        # 日志失败不能影响代理请求本身
+        pass
+
+
+@app.before_request
+def _init_request_context():
+    rid = request.headers.get(REQUEST_ID_HEADER, '')
+    if not REQUEST_ID_RE.match(rid):
+        rid = uuid.uuid4().hex
+    g.rid = rid
+    g.started_at = time.monotonic()
+    g.kind = 'other'
+    g.upstream_host = ''
+    g.upstream_path = ''
+    g.outcome = 'ok'
+    g.error = None
+    g.hops = 0
+    g.streaming = False
+
+
+@app.after_request
+def _log_access(response):
+    response.headers[REQUEST_ID_HEADER] = g.get('rid', '')
+    # 流式响应由 generate() 在传输结束后记录，这里跳过
+    if g.get('streaming'):
+        return response
+    content_length = response.content_length
+    _write_access_log({
+        'rid': g.get('rid', ''),
+        'kind': g.get('kind', 'other'),
+        'method': request.method,
+        'upstream_host': g.get('upstream_host', ''),
+        'path': g.get('upstream_path', ''),
+        'status': response.status_code,
+        'outcome': g.get('outcome', 'ok'),
+        'error': g.get('error'),
+        'bytes_sent': content_length or 0,
+        'content_length': content_length,
+        'truncated': False,
+        'hops': g.get('hops', 0),
+        'duration_ms': int((time.monotonic() - g.get('started_at', time.monotonic())) * 1000),
+        'worker': _worker_id(),
+        'client_ip': _client_ip(),
+    })
+    return response
+
 
 @app.route('/')
 def index():
+    g.kind = 'index'
     if 'q' in request.args:
         return redirect('/' + request.args.get('q'))
     return index_html
@@ -61,6 +161,7 @@ def index():
 
 @app.route('/favicon.ico')
 def icon():
+    g.kind = 'icon'
     return Response(icon_r, content_type='image/vnd.microsoft.icon')
 
 
@@ -116,6 +217,7 @@ def check_url(u):
 
 @app.route('/<path:u>', methods=['GET', 'POST'])
 def handler(u):
+    g.kind = 'policy'
     u = u if u.startswith('http') else 'https://' + u
     if u.rfind('://', 3, 9) == -1:
         u = u.replace('s:/', 's://', 1)  # uwsgi会将//传递为/
@@ -128,24 +230,31 @@ def handler(u):
                 if m[:len(i)] == i or i[0] == '*' and len(m) == 2 and m[1] == i[1]:
                     break
             else:
+                g.outcome = 'policy_denied'
                 return Response('Forbidden by white list.', status=403)
         for i in black_list:
             if m[:len(i)] == i or i[0] == '*' and len(m) == 2 and m[1] == i[1]:
+                g.outcome = 'policy_denied'
                 return Response('Forbidden by black list.', status=403)
         for i in pass_list:
             if m[:len(i)] == i or i[0] == '*' and len(m) == 2 and m[1] == i[1]:
                 pass_by = True
                 break
     else:
+        g.outcome = 'invalid_input'
         return Response('Invalid input.', status=403)
 
     if (jsdelivr or pass_by) and exp2.match(u):
         u = u.replace('/blob/', '@', 1).replace('github.com', 'cdn.jsdelivr.net/gh', 1)
+        g.kind = 'redirect'
+        _set_upstream(u)
         return redirect(u)
     elif (jsdelivr or pass_by) and exp4.match(u):
         u = re.sub(r'(\.com/.*?/.+?)/(.+?/)', r'\1@\2', u, 1)
         _u = u.replace('raw.githubusercontent.com', 'cdn.jsdelivr.net/gh', 1)
         u = u.replace('raw.github.com', 'cdn.jsdelivr.net/gh', 1) if _u == u else _u
+        g.kind = 'redirect'
+        _set_upstream(u)
         return redirect(u)
     else:
         if exp2.match(u):
@@ -154,39 +263,110 @@ def handler(u):
             url = u + request.url.replace(request.base_url, '', 1)
             if url.startswith('https:/') and not url.startswith('https://'):
                 url = 'https://' + url[7:]
+            g.kind = 'redirect'
+            _set_upstream(url)
             return redirect(url)
         u = quote(u, safe='/:')
         return proxy(u)
 
 
-def proxy(u, allow_redirects=False):
+def proxy(u, allow_redirects=False, hop=0):
+    rid = g.rid
+    started_at = g.started_at
+    method = request.method
+    client_ip = _client_ip()
+    worker = _worker_id()
+    g.kind = 'proxy'
+    g.hops = hop
     headers = {}
     r_headers = dict(request.headers)
-    if 'Host' in r_headers:
-        r_headers.pop('Host')
+    for key in list(r_headers):
+        if key.lower() in ('host', REQUEST_ID_HEADER.lower()):
+            r_headers.pop(key)
+    r_headers[REQUEST_ID_HEADER] = rid
     try:
         url = u + request.url.replace(request.base_url, '', 1)
         if url.startswith('https:/') and not url.startswith('https://'):
             url = 'https://' + url[7:]
-        r = requests.request(method=request.method, url=url, data=request.data, headers=r_headers, stream=True, allow_redirects=allow_redirects)
+        host, path = _safe_target(url)
+        g.upstream_host, g.upstream_path = host, path
+        r = requests.request(method=method, url=url, data=request.data, headers=r_headers, stream=True, allow_redirects=allow_redirects)
         headers = dict(r.headers)
 
-        if 'Content-length' in r.headers and int(r.headers['Content-length']) > size_limit:
+        raw_content_length = r.headers.get('Content-Length')
+        try:
+            content_length = int(raw_content_length) if raw_content_length is not None else None
+        except ValueError:
+            content_length = None
+
+        if content_length is not None and content_length > size_limit:
+            g.kind = 'redirect'
             return redirect(u + request.url.replace(request.base_url, '', 1))
 
         def generate():
-            for chunk in iter_content(r, chunk_size=CHUNK_SIZE):
-                yield chunk
+            sent = 0
+            outcome = 'ok'
+            error = None
+            try:
+                for chunk in iter_content(r, chunk_size=CHUNK_SIZE):
+                    sent += len(chunk)
+                    yield chunk
+            except GeneratorExit:
+                outcome = 'client_disconnect'
+                raise
+            except (BrokenPipeError, ConnectionResetError):
+                outcome = 'client_disconnect'
+                raise
+            except ChunkedEncodingError as e:
+                outcome = 'upstream_reset'
+                error = type(e).__name__
+                raise
+            except ContentDecodingError as e:
+                outcome = 'upstream_reset'
+                error = type(e).__name__
+                raise
+            except ConnectionError as e:
+                outcome = 'upstream_reset'
+                error = type(e).__name__
+                raise
+            except Exception as e:
+                outcome = 'upstream_error'
+                error = type(e).__name__
+                raise
+            finally:
+                truncated = content_length is not None and sent < content_length
+                if truncated and outcome == 'ok':
+                    outcome = 'upstream_truncated'
+                _write_access_log({
+                    'rid': rid,
+                    'kind': 'proxy',
+                    'method': method,
+                    'upstream_host': host,
+                    'path': path,
+                    'status': r.status_code,
+                    'outcome': outcome,
+                    'error': error,
+                    'bytes_sent': sent,
+                    'content_length': content_length,
+                    'truncated': truncated,
+                    'hops': hop,
+                    'duration_ms': int((time.monotonic() - started_at) * 1000),
+                    'worker': worker,
+                    'client_ip': client_ip,
+                })
 
         if 'Location' in r.headers:
             _location = r.headers.get('Location')
             if check_url(_location):
                 headers['Location'] = '/' + _location
             else:
-                return proxy(_location, True)
+                return proxy(_location, True, hop + 1)
 
+        g.streaming = True
         return Response(generate(), headers=headers, status=r.status_code)
     except Exception as e:
+        g.outcome = 'upstream_connect_error' if isinstance(e, ConnectionError) else 'upstream_error'
+        g.error = type(e).__name__
         headers['content-type'] = 'text/html; charset=UTF-8'
         return Response('server error ' + str(e), status=500, headers=headers)
 
