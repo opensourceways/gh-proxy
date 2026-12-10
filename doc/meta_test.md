@@ -1,0 +1,106 @@
+# 元测试规则（META-TEST）
+
+**元测试 = 测这套测试本身**，不是测 gh-proxy 行为。它回答一个问题：
+**什么样的用例才算有效？** 一句话：从对外入口进入的行为用例，并且把代码按这条意图
+的说法改坏之后，它会变红。
+
+结构照搬 `git-cache-http-server/doc/meta_test.md`：
+
+```
+意图（doc/intents.md，人维护）
+  └─ 用例（tests/，def 上一行写 `# 意图：N`）
+        └─ 改坏验证（tests/mutation_registry.py，一行 = 意图里的一句）
+```
+
+旧版的 CAP/SC 分层已不再作为测试主线：`doc/scenario_model.md` 与
+`doc/test_case_design.md` 保留作场景说明，但门禁以意图为准。
+
+## 怎么保证意图和用例对得上
+
+| 关 | 谁在做 | 能抓到什么 | 抓不到什么 |
+|---|---|---|---|
+| ① 标签 | 用例上方 `# 意图：N` | 这条用例**声称**锁哪一句 | 声称得对不对 |
+| ② 结构机检 | `tests/test_doc_traceability.py`（16 条），CI 跑 | 编号、字段、标签、登记表自洽 | 用例是不是真的测到了那句话 |
+| ③ 改坏 | `scripts/mutation_check.py`（6 行），CI 跑 | 改坏后用例确实红；不改坏时必须绿 | 改坏范围是否恰当 |
+| ④ 语义评审 | 人读代码与意图原文，**不进 CI** | 拆句、边界取值、是否从入口测 | 自动化不了 |
+
+## ② 的 16 条检查
+
+| 检查 | 抓什么 | 什么情况会红 |
+|---|---|---|
+| `test_intents_are_parsed` | 意图标题能解析出编号，且不少于 10 条 | 标题格式改坏，检查整体空转 |
+| `test_every_intent_is_complete` | 在哪/要保证/为什么/来源/状态 五栏都在 | 新意图漏了「来源」 |
+| `test_every_passing_intent_has_a_test` | 标「通过」的意图至少一条用例 | 标了通过但没人锁 |
+| `test_unfixed_or_pending_intent_has_no_test` | 标「待补」「未修」的不许有用例 | 功能没做先用例标上去 |
+| `test_intent_references_exist` | 标签指向真实意图 | 写了 `意图：99` |
+| `test_every_test_file_is_accounted_for` | 每个测试文件要么标意图，要么在豁免表 | 新加 `test_x.py` 没标也没解释 |
+| `test_intent_tests_are_not_skipped` | 标了意图的用例不许 skip/xfail | 用例挂了 `@pytest.mark.skip` |
+| `test_referenced_cases_exist` | 场景矩阵引用的 `文件::函数` 存在 | 用例改名后矩阵留下死行 |
+| `test_every_scenario_is_in_design_matrix` | 场景模型的 S 编号都在矩阵里 | 加了场景没加用例 |
+| `test_tests_do_not_use_subject_constants` | 期望值写字面量，不引用 `size_limit`、`CHUNK_SIZE` | 改默认值测试跟着变，等于没测 |
+| `test_registered_mutations_still_apply` | 登记行的 `find` 在源码里恰好出现一次 | 源码重构后改坏静默失效 |
+| `test_mutation_rows_match_their_intent` | `clause` 是意图原文；用例真实存在 | 抄错一个字、用例被删 |
+| `test_every_intent_explains_why` | 「为什么」要写出不保证的后果（≥15 字，且不含“最佳实践/为了稳定/提升质量”） | 写成口号，读不出风险 |
+| `test_every_test_is_tagged_or_declared_off` | **逐条** `def test_` 要么标意图，要么在 `DECLARED_OFF` 登记理由 | 在已标意图的文件里新增一条没标的用例（只查文件级会漏） |
+| `test_registered_rows_declare_layer_gap` | 登记行要么有 `unit` 用例，要么写 `why_no_unit` | 缺单元层却不说明，误以为入口层已足够 |
+| `test_ci_workflow_runs_the_harness` | workflow 必须跑 `pytest tests`、`mutation_check.py`、`intent_matrix.py --check`，且在 `pull_request` 上触发 | 删掉某个 CI 步骤后测试仍绿，门禁静默失效 |
+
+## 入口层：全部走自起服务
+
+没有“优先”一说：`tests/conftest.py` 的 `client` fixture 本身就是自起服务——
+`werkzeug.serving.make_server` 在 127.0.0.1 起 gh-proxy 本体，用例通过真实 socket 打它。
+所有用例都走这条路，不存在第二条。
+
+两个必须知道的点：
+
+- 用例 monkeypatch 的是 `ghproxy.requests.request`，而 `ghproxy.requests` 与 `requests`
+  是同一个模块对象，补丁会波及自起服务自己的出站请求；conftest 因此保存了
+  `_original_request`，自起服务只用它，确保测的是真实 HTTP 而不是被替换掉的假上游。
+- 上游仍由假响应顶替：本仓库不联网，也不测任何部署。
+
+## 在线层
+
+`tests/test_online.py`，标 `@pytest.mark.online`：**自起 gh-proxy + 真实上游 github.com**。
+
+- 不打任何部署实例，测的仍是自己；
+- 默认不跑：CI 用 `-m 'not integration and not online'` 排除；手动 `pytest tests/test_online.py -q`；
+- 对应意图的状态写「在线通过」，`scripts/intent_matrix.py --check` 仍要求它至少有一条用例。
+
+在线层能证明、离线层证明不了的两件事：真实上游的 401/404 语义（谁来定状态码），
+以及 GitHub 的 401 文案随 User-Agent/凭据变化（本机 `Invalid username or token...`，
+线上部署 `Repository not found.`）——所以断言写“是上游文案”，不写固定句子。
+
+## ③ 改坏验证
+
+```bash
+python scripts/mutation_check.py            # 全部行
+python scripts/mutation_check.py --only INT-04
+```
+
+对每条登记行：原代码跑 `must_fail` 必须通过；复制 `app/` 到临时目录按
+`find` → `replace` 改坏后用改坏版本的 app 再跑同一条用例，必须失败。
+`cwd` 必须是改坏目录——`python -m pytest` 把 cwd 放在 `sys.path[0]`，
+否则 `import app` 仍解析到仓库里未改坏的那份。
+
+## ④ 语义评审（人不进 CI）
+
+自动化抓不到的四类问题，只能读意图原文与代码路径判断：
+
+1. 意图本身把两件事并成一句；
+2. 边界取值没贴边界（比如只测了超限，没测刚好等于上限）；
+3. 用例绕过入口、直接调内部函数；
+4. 改坏恰好只违反这一句，还是顺手违反了别的。
+
+## 不对应意图的测试
+
+`tests/test_doc_traceability.py` 是元测试本身，不需要意图。新增此类文件必须在这里登记理由。
+
+## CI 里跑什么
+
+`.github/workflows/test.yaml`：`pytest tests -q -m "not integration"` 与
+`python scripts/mutation_check.py`、`python scripts/intent_matrix.py --check`，
+任何一步红都算红。
+
+本仓库只测代码：Flask test client 发起请求、上游由 `FakeUpstreamResponse` 替换，
+不联网、不起 nginx/uWSGI。需要真实部署才能观察的行为（响应头缓冲、listen 队列、
+临时文件阈值）属**部署侧**，不在本仓库门禁内，也不要在这里引用。
