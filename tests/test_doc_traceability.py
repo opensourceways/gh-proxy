@@ -217,3 +217,16 @@ def test_registered_rows_declare_layer_gap():
         elif not row.get("why_no_unit", "").strip():
             problems.append(f"{row['intent']}: 缺 why_no_unit")
     assert not problems, "登记行的层缺失没说明：" + ", ".join(problems)
+
+
+def test_ci_workflow_runs_the_harness():
+    """CI 接线本身也要有守卫：workflow 里少跑一个脚本，测试全绿也等于没门禁。"""
+    workflow = (REPO / ".github" / "workflows" / "test.yaml").read_text(encoding="utf-8")
+    required = (
+        "pytest tests",
+        "scripts/mutation_check.py",
+        "scripts/intent_matrix.py --check",
+    )
+    missing = [step for step in required if step not in workflow]
+    assert not missing, f"CI workflow 没有跑这些步骤：{missing}"
+    assert "pull_request" in workflow, "workflow 必须在 pull_request 上触发，否则 PR 不受门禁约束"
