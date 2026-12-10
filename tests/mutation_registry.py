@@ -14,6 +14,7 @@ ROWS = [
         "clause": "发给上游的请求不带客户端 `Host`",
         "find": "        r_headers.pop('Host')",
         "replace": "        pass",
+        "why_no_unit": "Host 头是否被剥只能在入口处看上游收到了什么，proxy() 内部拿不到原始请求头",
         "must_fail": "tests/test_proxy.py::test_proxy_strips_incoming_host_header",
     },
     {
@@ -21,6 +22,7 @@ ROWS = [
         "clause": "上游 `Content-Length` 超过 `size_limit` 时返回 302",
         "find": "int(r.headers['Content-length']) > size_limit",
         "replace": "int(r.headers['Content-length']) < size_limit",
+        "why_no_unit": "size_limit 分支只在有上游响应头时触发，构造响应头比直接调 proxy() 更接近真实路径",
         "must_fail": "tests/test_proxy.py::test_proxy_redirects_when_content_length_exceeds_limit",
     },
     {
@@ -28,6 +30,7 @@ ROWS = [
         "clause": "`requests` 抛异常时返回 500 + `server error <msg>`",
         "find": "        return Response('server error ' + str(e), status=500, headers=headers)",
         "replace": "        raise",
+        "why_no_unit": "兜底分支由 requests 抛异常触发，入口层才能同时断言状态码与 body",
         "must_fail": "tests/test_proxy.py::test_upstream_error_becomes_500_with_message",
     },
     {
@@ -35,6 +38,7 @@ ROWS = [
         "clause": "上游返回的 `Location` 若仍属于 GitHub，改写成 `/`+URL",
         "find": "                headers['Location'] = '/' + _location",
         "replace": "                headers['Location'] = _location",
+        "why_no_unit": "Location 改写依赖上游返回头与 check_url，入口层才能同时观察改写结果",
         "must_fail": "tests/test_proxy.py::test_internal_location_is_rewritten_to_relative_proxy_path",
     },
     {
@@ -42,6 +46,7 @@ ROWS = [
         "clause": "黑名单支持 `*` 通配仓库；命中返回 403 且不进代理",
         "find": "                return Response('Forbidden by black list.', status=403)",
         "replace": "                return Response('Forbidden by black list.', status=401)",
+        "why_no_unit": "黑名单判定与 403 响应在同一个入口函数里，没有可单独调用的公开函数",
         "must_fail": "tests/test_handler.py::test_black_list_blocks_repo",
     },
     {
@@ -49,6 +54,7 @@ ROWS = [
         "clause": "`blob` 改写成 `@` 形态、`github.com`/`raw.githubusercontent.com` 换成 `cdn.jsdelivr.net/gh`",
         "find": "        u = u.replace('/blob/', '@', 1).replace('github.com', 'cdn.jsdelivr.net/gh', 1)",
         "replace": "        u = u.replace('/blob/', '@', 1)",
+        "why_no_unit": "jsdelivr 分支的输入是请求 URL 字符串，入口层才能覆盖 check_url 与改写顺序",
         "must_fail": "tests/test_handler.py::test_jsdelivr_redirects_blob_urls",
     },
 ]

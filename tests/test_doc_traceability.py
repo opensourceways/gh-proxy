@@ -21,6 +21,9 @@ CASE_RE = re.compile(r"(tests/(?:integration/)?test_[a-z0-9_]+\.py)::(test_[a-z0
 SCENARIO_RE = re.compile(r"^\| (S\d+\.\d+) ", re.MULTILINE)
 FORBIDDEN_IN_TESTS = {"size_limit", "CHUNK_SIZE"}
 HARNESS_FILES = {"test_doc_traceability.py"}
+# 明确不挂意图的用例（必须写理由），键是 文件::用例
+DECLARED_OFF = {}
+WHY_BANNED = ("最佳实践", "为了稳定", "提升质量", "TODO")
 INTENT_FIELDS = ("- 在哪：", "- 要保证：", "- 为什么：", "- 来源：", "- 状态：")
 
 
@@ -164,3 +167,53 @@ def test_mutation_rows_match_their_intent():
         if not path.exists() or func not in _defined_tests(path):
             problems.append(f"{row['intent']} 的用例不存在：{row['must_fail']}")
     assert not problems, "改坏登记与意图/用例不一致: " + ", ".join(problems)
+
+
+# ---------------------------------------------------------------- 补充检查
+
+def test_every_intent_explains_why():
+    """「为什么」要写出不保证的后果，不能写口号。"""
+    problems = {}
+    for name, body in _intent_blocks().items():
+        why = next((l for l in body.splitlines() if l.startswith("- 为什么：")), "")
+        text = why.split("：", 1)[-1].strip()
+        if len(text) < 15:
+            problems[name] = "为什么太短"
+        elif any(word in text for word in WHY_BANNED):
+            problems[name] = f"为什么是口号：{text}"
+    assert not problems, f"意图的「为什么」没写后果：{problems}"
+
+
+def test_every_test_is_tagged_or_declared_off():
+    """逐条登记：每个 def test_ 要么标了意图，要么在 DECLARED_OFF 里写明理由。
+
+    只查文件级不够——在已标意图的文件里新增一条没标的用例，原来会漏过去。
+    """
+    tagged = {func for cases in _tagged_cases().values() for _, func, _ in cases}
+    problems = []
+    for path in sorted((REPO / "tests").glob("test_*.py")):
+        if path.name in HARNESS_FILES:
+            continue
+        for func in _defined_tests(path):
+            if func in tagged:
+                continue
+            if f"{path.name}::{func}" not in DECLARED_OFF:
+                problems.append(f"{path.name}::{func}")
+    assert not problems, "这些用例既没标意图也没登记豁免：" + ", ".join(problems)
+
+
+def test_registered_rows_declare_layer_gap():
+    """登记行要么有单元层用例（unit），要么写 why_no_unit 说明为什么没有。"""
+    import sys
+    sys.path.insert(0, str(REPO / "tests"))
+    from mutation_registry import ROWS
+
+    problems = []
+    for row in ROWS:
+        if row.get("unit"):
+            path_part, _, func = row["unit"].partition("::")
+            if not (REPO / path_part).exists() or func not in _defined_tests(REPO / path_part):
+                problems.append(f"{row['intent']}: unit 用例不存在")
+        elif not row.get("why_no_unit", "").strip():
+            problems.append(f"{row['intent']}: 缺 why_no_unit")
+    assert not problems, "登记行的层缺失没说明：" + ", ".join(problems)
