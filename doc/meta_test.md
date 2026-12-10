@@ -72,8 +72,10 @@ python scripts/mutation_check.py --only INT-04
 
 ## CI 里跑什么
 
-`.github/workflows/test.yaml`：`pytest tests -q -m "not integration"` → 50 passed；
-`python scripts/mutation_check.py` → 全部行 OK。两者都红才算红。
+`.github/workflows/test.yaml`：`pytest tests -q -m "not integration"` 与
+`python scripts/mutation_check.py`、`python scripts/intent_matrix.py --check`，
+任何一步红都算红。
 
-在线层（nginx + uWSGI 真实栈）不在本仓库 CI，见
-`squid-gha-integration-test` 的 O3（`only=ghproxy-hk001`）。
+本仓库只测代码：Flask test client 发起请求、上游由 `FakeUpstreamResponse` 替换，
+不联网、不起 nginx/uWSGI。需要真实部署才能观察的行为（响应头缓冲、listen 队列、
+临时文件阈值）属**部署侧**，不在本仓库门禁内，也不要在这里引用。
