@@ -2,16 +2,9 @@ name: Build & Push gh-proxy image
 
 # 手动触发：构建并推送 gh-proxy 镜像到 SWR。不自动跑、不打 git tag。
 #
-# 构建面沿用 git-cache-http-server PR #67 的做法：跑在 opensourceways org 在 gy-006 的
-# buildkit runner（labels linux-amd64-cpu-4 + gy006），job pod 的 postStart 已通过
-# dispatcher 领到 buildkitd worker 并建好 buildx 的 remote builder（名字 buildkitd 且 --use）。
-# 所以这里：
-#   - 不要 setup-buildx-action（自建 builder 会把默认 builder 换成不存在的本地 dockerd）
-#   - 不要 setup-qemu-action（只构建 amd64，无需模拟）
-#
-# 只构建 linux/amd64：基础镜像 guysoft/uwsgi-nginx:python3.7 只有 amd64 变体，
-# 生产 Deployment 的 nodeSelector 也是 gh-proxy=true 的 x86 节点。单架构不需要
-# digest/merge 两步，直接推 tag。
+# 跑在 GitHub 托管的 ubuntu-latest（public 仓库免费）：4 vCPU / 16 GB / 14 GB SSD，
+# 自带 docker + buildx，不依赖 org 的 self-hosted runner，也不依赖集群内网
+# （所以用不了集群 git-cdn / buildkitd / 内网镜像源，底座直接从 docker.io 拉）。
 on:
   workflow_dispatch:
     inputs:
@@ -20,7 +13,7 @@ on:
         type: string
         required: false
       base_image:
-        description: '基础镜像；留空用 CI 默认 m.docker.cn 镜像源（gy-006 可达），可覆盖成 SWR/docker.io'
+        description: '基础镜像；留空用 tiangolo/uwsgi-nginx-flask:python3.12（多架构）'
         type: string
         required: false
 
@@ -28,125 +21,40 @@ env:
   REGISTRY: swr.cn-southwest-2.myhuaweicloud.com
   IMAGE_NAME: swr.cn-southwest-2.myhuaweicloud.com/modelfoundry/gh-proxy
 
-# container 作业默认 shell 是 sh，脚本里的 `set -o pipefail` 会直接报
-# "Illegal option -o pipefail"；显式用 bash。
-defaults:
-  run:
-    shell: bash
-
 concurrency:
   group: build-image-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
-    runs-on:
-      - linux-amd64-cpu-4
-      - gy006
-    # 必须显式写 container：ARC 只在 workflow 声明了 container 时才创建 job pod 并套用
-    # PodTemplate（Vault 注入的 mTLS 证书、buildkit-acquire/buildx、squid CA 全在模板里）。
-    # 镜像必须同时满足：默认 root + 自带 git/curl（模板 postStart 会写 /etc/gitconfig）。
-    container:
-      image: swr.cn-north-12.myhuaweicloud.com/base_image/ascend-ci/cann:9.0.0-a3-ubuntu22.04-py3.12
-    # worker 平时被 KEDA 缩到 0，首次构建要算冷启动。
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      - uses: actions/checkout@v5
+
+      - name: Unit tests (observability)
+        # 纯应用侧逻辑，不依赖 buildx；先跑，失败就不用等镜像构建
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --disable-pip-version-check flask requests
+          python3 -m unittest discover -s tests -v
+
       - name: Resolve image tag
         id: r
         run: |
+          set -euo pipefail
           it="${{ inputs.image_tag }}"
           if [ -z "$it" ]; then
             short=$(printf '%s' "$GITHUB_SHA" | cut -c1-6)
             branch=$(printf '%s' "${GITHUB_REF_NAME}" | sed -E 's#[^A-Za-z0-9_.-]#-#g')
             it="${branch}-${short}"
           fi
-          it="${it:0:120}"
-          echo "image_tag=${it}" >> "$GITHUB_OUTPUT"
-          echo "image_tag=${it}"
+          echo "image_tag=${it:0:120}" >> "$GITHUB_OUTPUT"
 
-      - name: Point git at the in-cluster git-cdn (with token)
-        # gy-006 经 squid 302 跳到集群内 git-cdn；git 跨 host 跳转时只对 github.com 生效的
-        # extraheader 会失效，私有仓库会 401。显式改写到 git-cdn 并给该 host 配同一份 token。
-        run: |
-          set -euo pipefail
-          cdn="http://git-cdn-service.git-cdn.svc.cluster.local:8000"
-          b64=$(printf 'x-access-token:%s' "${{ github.token }}" | base64 | tr -d '\n')
-          git config --global "url.${cdn}/.insteadOf" "https://github.com/"
-          git config --global "http.${cdn}/.extraheader" "AUTHORIZATION: basic ${b64}"
+      # 多架构：arm64 走 QEMU 模拟（镜像很小，代价可接受）
+      - uses: docker/setup-qemu-action@v3
 
-      - uses: actions/checkout@v5
-
-      - name: Unit tests (observability)
-        # 纯应用侧逻辑，不依赖 buildkit；先跑，失败就不用等镜像构建
-        run: |
-          set -euo pipefail
-          python3 -m pip install --quiet --disable-pip-version-check flask requests
-          python3 -m unittest discover -s tests -v
-
-      - name: Ensure buildx remote builder
-        # pod 模板的 postStart 也建 remote builder，但失败输出被吞；这里自己建一遍，
-        # 带重试和可见日志，避免 build-push-action 退回不存在的本地 dockerd。
-        run: |
-          set -euo pipefail
-          echo "== docker buildx ls"
-          docker buildx ls || true
-          if docker buildx inspect buildkitd >/dev/null 2>&1; then
-            docker buildx use buildkitd
-            docker buildx inspect --bootstrap buildkitd
-            exit 0
-          fi
-
-          if ! command -v buildkit-acquire >/dev/null 2>&1; then
-            echo "::error::buildkit-acquire 不在 PATH 上（当前 PATH=$PATH）"
-            exit 1
-          fi
-          arch=amd64
-          endpoint=""
-          for i in $(seq 1 20); do
-            err=$(buildkit-acquire --arch "$arch" \
-                    --dispatcher http://buildkitd-dispatcher.buildkitd:8080 \
-                    --lease-file /tmp/buildkit-lease-id 2>&1 >/tmp/acquire.out || true)
-            endpoint=$(cat /tmp/acquire.out 2>/dev/null || true)
-            if [ -n "$endpoint" ]; then echo "endpoint=$endpoint"; break; fi
-            echo "acquire 第 $i 次没拿到 worker：${err:-（无输出）}；6s 后重试"
-            sleep 6
-          done
-          [ -n "$endpoint" ] || { echo "::error::buildkit-acquire 拿不到 worker"; exit 1; }
-
-          for i in $(seq 1 10); do
-            docker buildx rm buildkitd >/dev/null 2>&1 || true
-            if docker buildx create --name buildkitd --driver remote \
-                 --driver-opt cacert=/home/user/.docker/ca.pem \
-                 --driver-opt cert=/home/user/.docker/cert.pem \
-                 --driver-opt key=/home/user/.docker/key.pem \
-                 "$endpoint" --use \
-               && docker buildx inspect --bootstrap buildkitd; then
-              echo "remote builder ready"
-              exit 0
-            fi
-            echo "builder 第 $i 次创建/握手失败，10s 后重试"
-            sleep 10
-          done
-          echo "::error::buildx remote builder 建不起来"
-          exit 1
-
-      - name: Resolve and check base image
-        # 底座 guysoft/uwsgi-nginx:python3.7 在 docker.io；gy-006 到 registry-1.docker.io
-        # 实测不通（504）。镜像到 SWR 后用 -f base_image=<SWR 地址> 覆盖。
-        env:
-          INPUT_BASE_IMAGE: ${{ inputs.base_image }}
-        run: |
-          set -euo pipefail
-          # gy-006 到 registry-1.docker.io 不通（实测 504），默认走 m.docker.cn 镜像源；
-          # Dockerfile 里的默认值仍是 docker.io，本地与上游构建不受影响。
-          base="${INPUT_BASE_IMAGE:-m.docker.cn/guysoft/uwsgi-nginx:python3.7}"
-          echo "BASE_IMAGE=${base}" >> "$GITHUB_ENV"
-          echo "使用 base_image=$base"
-          host=$(printf '%s' "$base" | cut -d/ -f1)
-          if ! curl -fsSI --max-time 10 "https://${host}/v2/" >/dev/null 2>&1; then
-            echo "::error::runner 到 ${host} 不通。用 -f base_image=<可达的镜像地址> 重跑（如 SWR 上的同镜像）"
-            exit 1
-          fi
+      - uses: docker/setup-buildx-action@v3
 
       - name: Login to SWR
         uses: docker/login-action@v3
@@ -156,21 +64,37 @@ jobs:
           password: ${{ secrets.SWR_PASSWORD }}
 
       - name: Build and push (linux/amd64)
-        env:
-          # RUN 失败时要看完整输出，默认进度模式会截断
-          BUILDKIT_PROGRESS: plain
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/amd64
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ env.IMAGE_NAME }}:${{ steps.r.outputs.image_tag }}
           build-args: |
-            BASE_IMAGE=${{ env.BASE_IMAGE }}
+            BASE_IMAGE=${{ inputs.base_image || 'tiangolo/uwsgi-nginx-flask:python3.12' }}
           provenance: false
           sbom: false
           cache-from: type=gha,scope=gh-proxy-amd64
           cache-to: type=gha,mode=max,scope=gh-proxy-amd64
+
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          tag="${{ steps.r.outputs.image_tag }}"
+          docker run -d --name smoke -p 18080:80 "${{ env.IMAGE_NAME }}:$tag"
+          code=""
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:18080/ || true)
+            [ "$code" = "200" ] && break
+            sleep 2
+          done
+          echo "GET / -> $code"
+          if [ "$code" != "200" ]; then docker logs smoke; exit 1; fi
+          proxy=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 \
+            "http://127.0.0.1:18080/https://raw.githubusercontent.com/octocat/Hello-World/master/README" || true)
+          echo "GET proxy -> $proxy"
+          if [ "$proxy" != "200" ]; then docker logs smoke; exit 1; fi
+          docker rm -f smoke
 
       - name: Summary
         run: |
