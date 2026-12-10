@@ -20,6 +20,7 @@ from app import main as ghproxy
         ("https://gist.githubusercontent.com/octocat/abc/raw/a.py", "octocat", None),
     ],
 )
+# 意图：01
 def test_check_url_accepts_github_paths(url, author, repo):
     match = ghproxy.check_url(url)
 
@@ -39,5 +40,6 @@ def test_check_url_accepts_github_paths(url, author, repo):
         "",
     ],
 )
+# 意图：01
 def test_check_url_rejects_unknown_shapes(url):
     assert ghproxy.check_url(url) is False

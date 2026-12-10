@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""元测试：文档里的用例必须真实存在，且不许用被测常量拼期望值。
+"""元测试：意图、用例、改坏登记三者必须对得上。
 
-对应 doc/meta_test.md 的 M1 / M2。不联网、不导入被测模块。
+规则说明见 doc/meta_test.md。不联网、不导入被测模块。
 """
 
 # Standard Library
@@ -9,66 +9,123 @@ import ast
 import re
 from pathlib import Path
 
-DOC_DIR = Path(__file__).resolve().parents[1] / "doc"
+REPO = Path(__file__).resolve().parents[1]
+DOC_DIR = REPO / "doc"
+INTENT_DOC = DOC_DIR / "intents.md"
 DESIGN_DOC = DOC_DIR / "test_case_design.md"
 SCENARIO_DOC = DOC_DIR / "scenario_model.md"
 
+INTENT_RE = re.compile(r"^## (INT-\d+)\s", re.MULTILINE)
+TAG_RE = re.compile(r"^# 意图：(\d+)\n((?:@[^\n]*\n)*)def (test_\w+)\(", re.MULTILINE)
 CASE_RE = re.compile(r"(tests/(?:integration/)?test_[a-z0-9_]+\.py)::(test_[a-z0-9_]+)")
 SCENARIO_RE = re.compile(r"^\| (S\d+\.\d+) ", re.MULTILINE)
-
-# M2：被测模块里控制行为、又被用例直接当期望值的常量
 FORBIDDEN_IN_TESTS = {"size_limit", "CHUNK_SIZE"}
+HARNESS_FILES = {"test_doc_traceability.py"}
+INTENT_FIELDS = ("- 在哪：", "- 要保证：", "- 为什么：", "- 来源：", "- 状态：")
 
 
-def _referenced_cases():
-    text = DESIGN_DOC.read_text(encoding="utf-8")
-    return sorted(set(CASE_RE.findall(text)))
+def _intent_blocks():
+    text = INTENT_DOC.read_text(encoding="utf-8")
+    matches = list(INTENT_RE.finditer(text))
+    blocks = {}
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        blocks[match.group(1)] = text[match.start():end]
+    return blocks
+
+
+def _tagged_cases():
+    """{INT-01: [(file, func, chunk), ...]}，chunk 是标记到 def 之间的原文。"""
+    result = {}
+    for path in sorted((REPO / "tests").glob("test_*.py")):
+        if path.name in HARNESS_FILES:
+            continue
+        text = path.read_text(encoding="utf-8")
+        for match in TAG_RE.finditer(text):
+            num = f"INT-{match.group(1)}"
+            result.setdefault(num, []).append((path.name, match.group(3), match.group(2)))
+    return result
 
 
 def _defined_tests(path):
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    return {
-        node.name
-        for node in ast.walk(tree)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and node.name.startswith("test_")
-    }
+    return {n.name for n in ast.walk(tree)
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")}
 
 
-def test_design_doc_lists_cases():
-    cases = _referenced_cases()
+# ---------------------------------------------------------------- 意图侧
 
-    assert len(cases) >= 20, f"用例矩阵只解析到 {len(cases)} 条，检查表格格式"
+def test_intents_are_parsed():
+    blocks = _intent_blocks()
+    assert len(blocks) >= 10, f"只解析到 {len(blocks)} 条意图，检查标题格式"
 
+
+def test_every_intent_is_complete():
+    missing = {}
+    for name, body in _intent_blocks().items():
+        absent = [f.strip("- ：") for f in INTENT_FIELDS if f not in body]
+        if absent:
+            missing[name] = absent
+    assert not missing, f"意图缺字段：{missing}"
+
+
+def test_every_passing_intent_has_a_test():
+    tagged = _tagged_cases()
+    missing = [name for name, body in _intent_blocks().items()
+               if "- 状态：通过" in body and name not in tagged]
+    assert not missing, f"标「通过」但没有用例：{missing}"
+
+
+def test_unfixed_or_pending_intent_has_no_test():
+    tagged = _tagged_cases()
+    offenders = [f"{name}（{body.split('- 状态：')[1].strip()[:2]}）"
+                 for name, body in _intent_blocks().items()
+                 if "- 状态：待补" in body or "- 状态：未修" in body
+                 for _ in [0] if name in tagged]
+    assert not offenders, f"未修/待补的意图不该有用例：{offenders}"
+
+
+def test_intent_references_exist():
+    blocks = _intent_blocks()
+    ghosts = [name for name in _tagged_cases() if name not in blocks]
+    assert not ghosts, f"用例标了不存在的意图：{ghosts}"
+
+
+def test_every_test_file_is_accounted_for():
+    files = {p.name for p in (REPO / "tests").glob("test_*.py")}
+    tagged_files = {case[0] for cases in _tagged_cases().values() for case in cases}
+    orphans = sorted(files - tagged_files - HARNESS_FILES)
+    assert not orphans, f"这些测试文件既没标意图也不在豁免表：{orphans}"
+
+
+def test_intent_tests_are_not_skipped():
+    offenders = [f"{name}::{func}" for name, cases in _tagged_cases().items()
+                 for _, func, between in cases if "skip" in between or "xfail" in between]
+    assert not offenders, f"标了意图的用例不许 skip/xfail：{offenders}"
+
+
+# ---------------------------------------------------------------- 用例侧
 
 def test_referenced_cases_exist():
-    """M1：矩阵里写的文件与函数必须存在。"""
     missing = []
-    for module_file, func in _referenced_cases():
-        path = Path(__file__).resolve().parents[1] / module_file
-        if not path.exists():
-            missing.append(f"{module_file} 不存在")
-            continue
-        if func not in _defined_tests(path):
+    for module_file, func in set(CASE_RE.findall(DESIGN_DOC.read_text(encoding="utf-8"))):
+        path = REPO / module_file
+        if not path.exists() or func not in _defined_tests(path):
             missing.append(f"{module_file}::{func}")
     assert not missing, "文档引用了不存在的用例: " + ", ".join(missing)
 
 
 def test_every_scenario_is_in_design_matrix():
-    """M1：场景模型里的 S 编号必须都在矩阵里出现。"""
     scenarios = set(SCENARIO_RE.findall(SCENARIO_DOC.read_text(encoding="utf-8")))
     design = DESIGN_DOC.read_text(encoding="utf-8")
-
     missing = sorted(s for s in scenarios if s not in design)
     assert not missing, f"这些场景没有用例: {missing}"
 
 
 def test_tests_do_not_use_subject_constants():
-    """M2：期望值不能用被测常量拼出来。"""
     offenders = []
-    for path in sorted((Path(__file__).resolve().parents[1] / "tests").glob("test_*.py")):
-        if path.name == "test_doc_traceability.py":
-            # 本文件自己声明了常量清单，不参与扫描
+    for path in sorted((REPO / "tests").glob("test_*.py")):
+        if path.name in HARNESS_FILES:
             continue
         for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             for name in FORBIDDEN_IN_TESTS:
@@ -77,46 +134,33 @@ def test_tests_do_not_use_subject_constants():
     assert not offenders, "期望值不能用被测常量: " + ", ".join(offenders)
 
 
-# ------------------------------------------------------------ M7 / M8
+# ---------------------------------------------------------------- 改坏登记
 
-REGRESSION_DOC = DOC_DIR / "regression_scenarios.md"
-REG_RE = re.compile(r"^## (REG-[GP]\d+)\b", re.MULTILINE)
-OBJECTIVE_FIELDS = ("触发条件：", "后果：", "不测的风险：")
+def test_registered_mutations_still_apply():
+    import sys
+    sys.path.insert(0, str(REPO / "tests"))
+    from mutation_registry import ROWS
 
-
-def _regression_blocks():
-    text = REGRESSION_DOC.read_text(encoding="utf-8")
-    matches = list(REG_RE.finditer(text))
-    blocks = {}
-    for index, match in enumerate(matches):
-        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
-        blocks[match.group(1)] = text[match.start():end]
-    return blocks
+    source = (REPO / "app" / "main.py").read_text(encoding="utf-8")
+    bad = [f"{row['intent']}: find 出现 {source.count(row['find'])} 次"
+           for row in ROWS if source.count(row["find"]) != 1]
+    assert not bad, "改坏行已失效（find 必须恰好出现一次）: " + ", ".join(bad)
 
 
-def test_every_regression_has_objective():
-    """M7：每条 REG 必须有 Why 三行——触发条件 / 后果 / 不测的风险。"""
-    missing = {}
-    for reg, body in _regression_blocks().items():
-        if "- Why：" not in body:
-            missing[reg] = "缺少 Why 段"
-            continue
-        absent = [f for f in OBJECTIVE_FIELDS if f not in body]
-        if absent:
-            missing[reg] = "缺少 " + "、".join(absent)
-    assert not missing, f"M7 未写测试目标：{missing}"
+def test_mutation_rows_match_their_intent():
+    import sys
+    sys.path.insert(0, str(REPO / "tests"))
+    from mutation_registry import ROWS
 
-
-def test_pending_regressions_are_marked_as_such():
-    """M8：未修的缺陷（REG-P*）用例必须写“待补”，已闭环（REG-G*）不许写待补。"""
-    offenders = []
-    for reg, body in _regression_blocks().items():
-        has_case = "- 用例：" in body
-        pending = "待补" in body
-        if not has_case:
-            offenders.append(f"{reg} 没有 用例 行")
-        elif reg.startswith("REG-P") and not pending:
-            offenders.append(f"{reg} 是未修缺陷，用例应写“待补”")
-        elif reg.startswith("REG-G") and pending:
-            offenders.append(f"{reg} 已闭环，不该是“待补”")
-    assert not offenders, "REG 状态与用例不一致: " + ", ".join(offenders)
+    intents = INTENT_DOC.read_text(encoding="utf-8")
+    problems = []
+    for row in ROWS:
+        if row["intent"] not in _intent_blocks():
+            problems.append(f"{row['intent']} 不存在")
+        if row["clause"] not in intents:
+            problems.append(f"{row['intent']} 的 clause 不是意图原文")
+        file_part, _, func = row["must_fail"].partition("::")
+        path = REPO / file_part
+        if not path.exists() or func not in _defined_tests(path):
+            problems.append(f"{row['intent']} 的用例不存在：{row['must_fail']}")
+    assert not problems, "改坏登记与意图/用例不一致: " + ", ".join(problems)

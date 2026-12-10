@@ -30,3 +30,7 @@ jobs:
 
       - name: Run tests
         run: pytest tests -q -m 'not integration'
+
+      # 改坏验证：意图里每句话都要有一条用例，去掉修复后必须变红（见 doc/meta_test.md ③）
+      - name: Mutation check
+        run: python scripts/mutation_check.py

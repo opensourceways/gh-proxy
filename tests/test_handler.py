@@ -5,6 +5,7 @@
 import pytest
 
 
+# 意图：01
 def test_invalid_path_is_rejected(client, gh):
     resp = client.get("/not-a-github-url")
 
@@ -12,6 +13,7 @@ def test_invalid_path_is_rejected(client, gh):
     assert b"Invalid input." in resp.data
 
 
+# 意图：02
 def test_black_list_blocks_repo(client, gh, monkeypatch):
     monkeypatch.setattr(gh, "black_list", [("octocat", "Hello-World")])
 
@@ -21,6 +23,7 @@ def test_black_list_blocks_repo(client, gh, monkeypatch):
     assert b"Forbidden by black list." in resp.data
 
 
+# 意图：02
 def test_black_list_supports_wildcard_repo(client, gh, monkeypatch):
     monkeypatch.setattr(gh, "black_list", [("*", "Hello-World")])
 
@@ -29,6 +32,7 @@ def test_black_list_supports_wildcard_repo(client, gh, monkeypatch):
     assert resp.status_code == 403
 
 
+# 意图：02
 def test_white_list_blocks_unlisted_repo(client, gh, monkeypatch):
     monkeypatch.setattr(gh, "white_list", [("someoneelse", "repo")])
 
@@ -38,6 +42,7 @@ def test_white_list_blocks_unlisted_repo(client, gh, monkeypatch):
     assert b"Forbidden by white list." in resp.data
 
 
+# 意图：03
 def test_pass_list_redirects_instead_of_proxying(client, gh, monkeypatch):
     monkeypatch.setattr(gh, "pass_list", [("octocat", "Hello-World")])
 
@@ -49,6 +54,7 @@ def test_pass_list_redirects_instead_of_proxying(client, gh, monkeypatch):
     )
 
 
+# 意图：07
 def test_jsdelivr_redirects_blob_urls(client, gh, monkeypatch):
     monkeypatch.setattr(gh, "jsdelivr", 1)
 
@@ -60,6 +66,7 @@ def test_jsdelivr_redirects_blob_urls(client, gh, monkeypatch):
     )
 
 
+# 意图：07
 def test_jsdelivr_redirects_raw_urls(client, gh, monkeypatch):
     monkeypatch.setattr(gh, "jsdelivr", 1)
 
@@ -71,6 +78,7 @@ def test_jsdelivr_redirects_raw_urls(client, gh, monkeypatch):
     assert location.endswith("/a.txt")
 
 
+# 意图：10
 def test_index_redirects_query_to_path(client, gh):
     resp = client.get("/?q=github.com/octocat/Hello-World/archive/master.zip")
 
@@ -80,6 +88,7 @@ def test_index_redirects_query_to_path(client, gh):
     )
 
 
+# 意图：10
 def test_index_serves_landing_page(client, gh):
     resp = client.get("/")
 
@@ -87,6 +96,7 @@ def test_index_serves_landing_page(client, gh):
     assert b"gh-proxy index" in resp.data
 
 
+# 意图：10
 def test_favicon_is_served(client, gh):
     resp = client.get("/favicon.ico")
 

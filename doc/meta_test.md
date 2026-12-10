@@ -1,56 +1,75 @@
 # 元测试规则（META-TEST）
 
-回答一个问题：**什么样的 gh-proxy 测试才算有效？**
+**元测试 = 测这套测试本身**，不是测 gh-proxy 行为。它回答一个问题：
+**什么样的用例才算有效？** 一句话：从对外入口进入的行为用例，并且把代码按这条意图
+的说法改坏之后，它会变红。
 
-## 分层
+结构照搬 `git-cache-http-server/doc/meta_test.md`：
 
-| 层 | 文件 | 依赖 | 默认执行 |
-|---|---|---|---|
-| 离线单测 | `tests/test_*.py` | 本地 Flask、临时桩 | CI 每次跑，必须全绿 |
-| 在线并发 | `tests/integration/` | 真实 gh-proxy 端点（`GH_PROXY_URL`）、worker 数 | 默认跳过，手工跑 |
-
-`app/main.py` 在 import 阶段会 `requests.get(ASSET_URL)` 拉首页与 favicon，
-离线用例必须在 `tests/conftest.py` 里先桩掉，否则 CI 直接连外网。
-
-## 规则
-
-| 编号 | 规则 | 怎么检查 | 违反后果 |
-|---|---|---|---|
-| M1 | **场景可追溯**：`test_case_design.md` 引用的每个 `文件::函数` 必须存在，且每个 `S` 编号都要有行 | 自动：`tests/test_doc_traceability.py` | 文档写了但代码没有 |
-| M2 | **断言锚字面量**：期望值不许用被测常量拼（如 `size_limit`），否则改常量测试也不会红 | 自动：同一元测试扫描 | 恒真测试 |
-| M3 | **每条 PASS 配反例**：场景文档写明“修复/改动前的实现必须让该用例失败” | 人工评审 | 无法证明用例能抓住回归 |
-| M4 | **离线可重复**：用例不联网、不依赖顺序、不共享状态（`gh` fixture 每次复位白/黑/pass/jsdelivr） | 连续跑两遍结果一致 | 随机红 |
-| M5 | **门禁=全部用例通过**：CI 判据是 pytest 退出码，覆盖率不参与准入 | `.github/workflows/test.yaml` | 用数字掩盖漏测 |
-| M6 | **文档与用例同 PR** | 评审 diff | 文档过期 |
-| M7 | **缺陷有目标**：`regression_scenarios.md` 每条 `REG-*` 必须有 `- Why：` 且含三行——`触发条件：` / `后果：` / `不测的风险：` | 自动：`test_every_regression_has_objective` | 说不清为何而测的回归，删不删全靠猜 |
-| M8 | **状态与用例一致**：`REG-P*`（未修）必须写“待补”，`REG-G*`（已闭环）不许写“待补” | 自动：`test_pending_regressions_are_marked_as_such` | 未修缺陷挂个通过用例，等于假绿 |
-
-## 覆盖率口径
-
-- 门禁不看覆盖率；覆盖率只是排查盲区的工具。
-- 需要时本地跑：
-
-```bash
-pip install 'flask>=3,<4' 'requests>=2,<3' 'pytest>=8' pytest-cov
-PYTHONPATH=$PWD pytest tests -q --cov=app --cov-report=term-missing
+```
+意图（doc/intents.md，人维护）
+  └─ 用例（tests/，def 上一行写 `# 意图：N`）
+        └─ 改坏验证（tests/mutation_registry.py，一行 = 意图里的一句）
 ```
 
-## 本地复现
+旧版的 CAP/SC 分层已不再作为测试主线：`doc/scenario_model.md` 与
+`doc/test_case_design.md` 保留作场景说明，但门禁以意图为准。
+
+## 怎么保证意图和用例对得上
+
+| 关 | 谁在做 | 能抓到什么 | 抓不到什么 |
+|---|---|---|---|
+| ① 标签 | 用例上方 `# 意图：N` | 这条用例**声称**锁哪一句 | 声称得对不对 |
+| ② 结构机检 | `tests/test_doc_traceability.py`（12 条），CI 跑 | 编号、字段、标签、登记表自洽 | 用例是不是真的测到了那句话 |
+| ③ 改坏 | `scripts/mutation_check.py`（6 行），CI 跑 | 改坏后用例确实红；不改坏时必须绿 | 改坏范围是否恰当 |
+| ④ 语义评审 | 人读代码与意图原文，**不进 CI** | 拆句、边界取值、是否从入口测 | 自动化不了 |
+
+## ② 的 12 条检查
+
+| 检查 | 抓什么 | 什么情况会红 |
+|---|---|---|
+| `test_intents_are_parsed` | 意图标题能解析出编号，且不少于 10 条 | 标题格式改坏，检查整体空转 |
+| `test_every_intent_is_complete` | 在哪/要保证/为什么/来源/状态 五栏都在 | 新意图漏了「来源」 |
+| `test_every_passing_intent_has_a_test` | 标「通过」的意图至少一条用例 | 标了通过但没人锁 |
+| `test_unfixed_or_pending_intent_has_no_test` | 标「待补」「未修」的不许有用例 | 功能没做先用例标上去 |
+| `test_intent_references_exist` | 标签指向真实意图 | 写了 `意图：99` |
+| `test_every_test_file_is_accounted_for` | 每个测试文件要么标意图，要么在豁免表 | 新加 `test_x.py` 没标也没解释 |
+| `test_intent_tests_are_not_skipped` | 标了意图的用例不许 skip/xfail | 用例挂了 `@pytest.mark.skip` |
+| `test_referenced_cases_exist` | 场景矩阵引用的 `文件::函数` 存在 | 用例改名后矩阵留下死行 |
+| `test_every_scenario_is_in_design_matrix` | 场景模型的 S 编号都在矩阵里 | 加了场景没加用例 |
+| `test_tests_do_not_use_subject_constants` | 期望值写字面量，不引用 `size_limit`、`CHUNK_SIZE` | 改默认值测试跟着变，等于没测 |
+| `test_registered_mutations_still_apply` | 登记行的 `find` 在源码里恰好出现一次 | 源码重构后改坏静默失效 |
+| `test_mutation_rows_match_their_intent` | `clause` 是意图原文；用例真实存在 | 抄错一个字、用例被删 |
+
+## ③ 改坏验证
 
 ```bash
-python3 -m venv .venv && . .venv/bin/activate
-pip install 'flask>=3,<4' 'requests>=2,<3' 'pytest>=8'
-PYTHONPATH=$PWD pytest tests -q          # 离线，CI 跑这个
-
-# 在线并发（需要集群内可达地址；不设 GH_PROXY_URL 会 skip）
-GH_PROXY_URL=http://gh-proxy.osinfra.cn GH_PROXY_WORKERS=4 \
-  PYTHONPATH=$PWD pytest tests/integration -m integration -q
+python scripts/mutation_check.py            # 全部行
+python scripts/mutation_check.py --only INT-04
 ```
 
-`PYTHONPATH` 必须是仓库根目录：`app/` 是命名空间包，conftest 依赖它导入 `app.main`。
+对每条登记行：原代码跑 `must_fail` 必须通过；复制 `app/` 到临时目录按
+`find` → `replace` 改坏后用改坏版本的 app 再跑同一条用例，必须失败。
+`cwd` 必须是改坏目录——`python -m pytest` 把 cwd 放在 `sys.path[0]`，
+否则 `import app` 仍解析到仓库里未改坏的那份。
 
-## 与 git-cdn 测试口径的关系
+## ④ 语义评审（人不进 CI）
 
-同一套三层结构（能力 → 场景 → 用例）与门禁口径（全绿而非覆盖率），
-差异在对象：git-cdn 验的是缓存/锁/回源时序，gh-proxy 验的是 URL 识别、
-访问控制与重定向；两边都要求“离线可重复 + 断言锚字面量”。
+自动化抓不到的四类问题，只能读意图原文与代码路径判断：
+
+1. 意图本身把两件事并成一句；
+2. 边界取值没贴边界（比如只测了超限，没测刚好等于上限）；
+3. 用例绕过入口、直接调内部函数；
+4. 改坏恰好只违反这一句，还是顺手违反了别的。
+
+## 不对应意图的测试
+
+`tests/test_doc_traceability.py` 是元测试本身，不需要意图。新增此类文件必须在这里登记理由。
+
+## CI 里跑什么
+
+`.github/workflows/test.yaml`：`pytest tests -q -m "not integration"` → 44+ passed；
+`python scripts/mutation_check.py` → 全部行 OK。两者都红才算红。
+
+在线层（nginx + uWSGI 真实栈）不在本仓库 CI，见
+`squid-gha-integration-test` 的 O3（`only=ghproxy-hk001`）。
