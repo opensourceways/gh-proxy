@@ -34,3 +34,7 @@ jobs:
       # 改坏验证：意图里每句话都要有一条用例，去掉修复后必须变红（见 doc/meta_test.md ③）
       - name: Mutation check
         run: python scripts/mutation_check.py
+
+      # 与 git-cdn 同形态：只报问题、不落盘（标了「通过」却没有用例就红）
+      - name: Intent matrix check
+        run: python scripts/intent_matrix.py --check
