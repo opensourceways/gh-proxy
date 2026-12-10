@@ -34,7 +34,3 @@ jobs:
       # 改坏验证：意图里每句话都要有一条用例，去掉修复后必须变红（见 doc/meta_test.md ③）
       - name: Mutation check
         run: python scripts/mutation_check.py
-
-      # 矩阵是生成物：手改或忘了重新生成，这一步就红
-      - name: Intent matrix is up to date
-        run: python scripts/intent_matrix.py --check

@@ -20,11 +20,11 @@
 | 关 | 谁在做 | 能抓到什么 | 抓不到什么 |
 |---|---|---|---|
 | ① 标签 | 用例上方 `# 意图：N` | 这条用例**声称**锁哪一句 | 声称得对不对 |
-| ② 结构机检 | `tests/test_doc_traceability.py`（16 条），CI 跑 | 编号、字段、标签、登记表自洽 | 用例是不是真的测到了那句话 |
+| ② 结构机检 | `tests/test_doc_traceability.py`（15 条），CI 跑 | 编号、字段、标签、登记表自洽 | 用例是不是真的测到了那句话 |
 | ③ 改坏 | `scripts/mutation_check.py`（6 行），CI 跑 | 改坏后用例确实红；不改坏时必须绿 | 改坏范围是否恰当 |
 | ④ 语义评审 | 人读代码与意图原文，**不进 CI** | 拆句、边界取值、是否从入口测 | 自动化不了 |
 
-## ② 的 16 条检查
+## ② 的 15 条检查
 
 | 检查 | 抓什么 | 什么情况会红 |
 |---|---|---|
@@ -43,7 +43,6 @@
 | `test_every_intent_explains_why` | 「为什么」要写出不保证的后果（≥15 字，且不含“最佳实践/为了稳定/提升质量”） | 写成口号，读不出风险 |
 | `test_every_test_is_tagged_or_declared_off` | **逐条** `def test_` 要么标意图，要么在 `DECLARED_OFF` 登记理由 | 在已标意图的文件里新增一条没标的用例（只查文件级会漏） |
 | `test_registered_rows_declare_layer_gap` | 登记行要么有 `unit` 用例，要么写 `why_no_unit` | 缺单元层却不说明，误以为入口层已足够 |
-| `test_intent_matrix_is_up_to_date` | 矩阵由 `scripts/intent_matrix.py` 生成，内容必须与生成结果一致 | 手改矩阵、加用例后忘了重新生成 |
 
 ## ③ 改坏验证
 
@@ -72,7 +71,7 @@ python scripts/mutation_check.py --only INT-04
 
 ## CI 里跑什么
 
-`.github/workflows/test.yaml`：`pytest tests -q -m "not integration"` → 51 passed；
+`.github/workflows/test.yaml`：`pytest tests -q -m "not integration"` → 50 passed；
 `python scripts/mutation_check.py` → 全部行 OK。两者都红才算红。
 
 在线层（nginx + uWSGI 真实栈）不在本仓库 CI，见

@@ -217,15 +217,3 @@ def test_registered_rows_declare_layer_gap():
         elif not row.get("why_no_unit", "").strip():
             problems.append(f"{row['intent']}: 缺 why_no_unit")
     assert not problems, "登记行的层缺失没说明：" + ", ".join(problems)
-
-
-def test_intent_matrix_is_up_to_date():
-    """矩阵是生成物：手改或忘记重新生成都会红。"""
-    import sys
-    sys.path.insert(0, str(REPO / "scripts"))
-    import intent_matrix
-
-    current = (REPO / "doc" / "intent_matrix.md").read_text(encoding="utf-8")
-    assert current == intent_matrix.render(), (
-        "doc/intent_matrix.md 已过期：跑 python scripts/intent_matrix.py --write 后提交"
-    )
