@@ -45,6 +45,15 @@
 | `test_registered_rows_declare_layer_gap` | 登记行要么有 `unit` 用例，要么写 `why_no_unit` | 缺单元层却不说明，误以为入口层已足够 |
 | `test_ci_workflow_runs_the_harness` | workflow 必须跑 `pytest tests`、`mutation_check.py`、`intent_matrix.py --check`，且在 `pull_request` 上触发 | 删掉某个 CI 步骤后测试仍绿，门禁静默失效 |
 
+## 入口层：自起服务
+
+入口用例优先用 `tests/test_self_hosted.py`：`werkzeug.serving.make_server` 在
+127.0.0.1 起 gh-proxy 本体，用 `requests` 走真实 socket 打它；上游仍由假响应顶替
+（本仓库不联网、不测别人的部署）。
+
+`client` fixture（Flask in-process test client）只用于不值得走 socket 的细粒度断言。
+两者都算入口层；缺单元层的登记行仍要写 `why_no_unit`。
+
 ## ③ 改坏验证
 
 ```bash
