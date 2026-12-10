@@ -63,9 +63,7 @@
 `tests/test_online.py`，标 `@pytest.mark.online`：**自起 gh-proxy + 真实上游 github.com**。
 
 - 不打任何部署实例，测的仍是自己；
-- 不随 PR 跑（外网抖动不该挡评审），但**不是纯手动**：`.github/workflows/online.yaml`
-  每周一 03:00 UTC 定时跑一次，也可 `workflow_dispatch`；离线 CI 用
-  `-m 'not integration and not online'` 排除；
+- 默认不跑：CI 用 `-m 'not integration and not online'` 排除；手动 `pytest tests/test_online.py -q`；
 - 对应意图的状态写「在线通过」，`scripts/intent_matrix.py --check` 仍要求它至少有一条用例。
 
 在线层能证明、离线层证明不了的两件事：真实上游的 401/404 语义（谁来定状态码），
