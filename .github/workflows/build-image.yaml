@@ -76,6 +76,13 @@ jobs:
 
       - uses: actions/checkout@v5
 
+      - name: Unit tests (observability)
+        # 纯应用侧逻辑，不依赖 buildkit；先跑，失败就不用等镜像构建
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --disable-pip-version-check flask requests
+          python3 -m unittest discover -s tests -v
+
       - name: Ensure buildx remote builder
         # pod 模板的 postStart 也建 remote builder，但失败输出被吞；这里自己建一遍，
         # 带重试和可见日志，避免 build-push-action 退回不存在的本地 dockerd。

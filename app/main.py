@@ -101,7 +101,8 @@ def _write_access_log(fields):
     }
     payload.update(fields)
     try:
-        sys.stdout.write(json.dumps(payload, ensure_ascii=False, separators=(',', ':')) + '\n')
+        # ensure_ascii=True：stdout 编码不确定时宁可转义，也不让整行日志被吞掉
+        sys.stdout.write(json.dumps(payload, ensure_ascii=True, separators=(',', ':')) + '\n')
         sys.stdout.flush()
     except Exception:
         # 日志失败不能影响代理请求本身
@@ -122,6 +123,7 @@ def _init_request_context():
     g.error = None
     g.hops = 0
     g.streaming = False
+    g.bodyless = False
 
 
 @app.after_request
@@ -140,7 +142,8 @@ def _log_access(response):
         'status': response.status_code,
         'outcome': g.get('outcome', 'ok'),
         'error': g.get('error'),
-        'bytes_sent': content_length or 0,
+        # HEAD/1xx/204/304 不发送响应体，字节数固定为 0
+        'bytes_sent': 0 if g.get('bodyless') else (content_length or 0),
         'content_length': content_length,
         'truncated': False,
         'hops': g.get('hops', 0),
@@ -205,6 +208,82 @@ def iter_content(self, chunk_size=1, decode_unicode=False):
         chunks = stream_decode_response_unicode(chunks, self)
 
     return chunks
+
+
+class AccessLogStream(object):
+    """包装上游响应体，保证完成日志恰好写一条。
+
+    Werkzeug 对 HEAD/1xx/204/304 直接丢弃响应体，客户端也可能在首字节前断开；
+    这两种情况下生成器从未启动，close() 不会触发 generator 的 finally。
+    用普通可迭代对象显式实现 close()，才能真正兜住“一条日志都没有”的场景。
+    """
+
+    def __init__(self, resp, fields, content_length, started_at):
+        self._resp = resp
+        self._iter = iter_content(resp, chunk_size=CHUNK_SIZE)
+        self._fields = fields
+        self._content_length = content_length
+        self._started_at = started_at
+        self._sent = 0
+        self._outcome = 'ok'
+        self._error = None
+        self._done = False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        try:
+            chunk = next(self._iter)
+        except StopIteration:
+            self._finish()
+            raise
+        except (ChunkedEncodingError, ContentDecodingError, ConnectionError) as e:
+            self._outcome = 'upstream_reset'
+            self._error = type(e).__name__
+            self._finish()
+            raise
+        except Exception as e:
+            self._outcome = 'upstream_error'
+            self._error = type(e).__name__
+            self._finish()
+            raise
+        self._sent += len(chunk)
+        return chunk
+
+    def close(self):
+        try:
+            close = getattr(self._iter, 'close', None)
+            if close is not None:
+                close()
+        except Exception:
+            pass
+        # 已正常结束或已因异常记录过时，_finish 内部会直接返回
+        self._finish('client_disconnect')
+
+    def _finish(self, outcome=None):
+        if self._done:
+            return
+        self._done = True
+        if outcome is not None and self._outcome == 'ok':
+            self._outcome = outcome
+        truncated = self._content_length is not None and self._sent < self._content_length
+        if truncated and self._outcome == 'ok':
+            self._outcome = 'upstream_truncated'
+        try:
+            self._resp.close()
+        except Exception:
+            pass
+        fields = dict(self._fields)
+        fields.update({
+            'outcome': self._outcome,
+            'error': self._error,
+            'bytes_sent': self._sent,
+            'content_length': self._content_length,
+            'truncated': truncated,
+            'duration_ms': int((time.monotonic() - self._started_at) * 1000),
+        })
+        _write_access_log(fields)
 
 
 def check_url(u):
@@ -303,58 +382,6 @@ def proxy(u, allow_redirects=False, hop=0):
             g.kind = 'redirect'
             return redirect(u + request.url.replace(request.base_url, '', 1))
 
-        def generate():
-            sent = 0
-            outcome = 'ok'
-            error = None
-            try:
-                for chunk in iter_content(r, chunk_size=CHUNK_SIZE):
-                    sent += len(chunk)
-                    yield chunk
-            except GeneratorExit:
-                outcome = 'client_disconnect'
-                raise
-            except (BrokenPipeError, ConnectionResetError):
-                outcome = 'client_disconnect'
-                raise
-            except ChunkedEncodingError as e:
-                outcome = 'upstream_reset'
-                error = type(e).__name__
-                raise
-            except ContentDecodingError as e:
-                outcome = 'upstream_reset'
-                error = type(e).__name__
-                raise
-            except ConnectionError as e:
-                outcome = 'upstream_reset'
-                error = type(e).__name__
-                raise
-            except Exception as e:
-                outcome = 'upstream_error'
-                error = type(e).__name__
-                raise
-            finally:
-                truncated = content_length is not None and sent < content_length
-                if truncated and outcome == 'ok':
-                    outcome = 'upstream_truncated'
-                _write_access_log({
-                    'rid': rid,
-                    'kind': 'proxy',
-                    'method': method,
-                    'upstream_host': host,
-                    'path': path,
-                    'status': r.status_code,
-                    'outcome': outcome,
-                    'error': error,
-                    'bytes_sent': sent,
-                    'content_length': content_length,
-                    'truncated': truncated,
-                    'hops': hop,
-                    'duration_ms': int((time.monotonic() - started_at) * 1000),
-                    'worker': worker,
-                    'client_ip': client_ip,
-                })
-
         if 'Location' in r.headers:
             _location = r.headers.get('Location')
             if check_url(_location):
@@ -362,8 +389,32 @@ def proxy(u, allow_redirects=False, hop=0):
             else:
                 return proxy(_location, True, hop + 1)
 
+        # HEAD/1xx/204/304 不会发送响应体，Werkzeug 会丢弃返回的迭代器，
+        # 迭代器上的日志逻辑不会执行。这里按非流式处理：关闭上游连接，
+        # 由 after_request 记一条日志（bytes_sent=0）。
+        if method == 'HEAD' or r.status_code < 200 or r.status_code in (204, 304):
+            g.bodyless = True
+            try:
+                r.close()
+            except Exception:
+                pass
+            return Response(iter(()), headers=headers, status=r.status_code)
+
+        stream = AccessLogStream(r, {
+            'rid': rid,
+            'kind': 'proxy',
+            'method': method,
+            'upstream_host': host,
+            'path': path,
+            'status': r.status_code,
+            'hops': hop,
+            'worker': worker,
+            'client_ip': client_ip,
+        }, content_length, started_at)
+        response = Response(stream, headers=headers, status=r.status_code)
+        # 构造成功后再标记为流式，避免构造失败时 500 响应被 after_request 跳过日志
         g.streaming = True
-        return Response(generate(), headers=headers, status=r.status_code)
+        return response
     except Exception as e:
         g.outcome = 'upstream_connect_error' if isinstance(e, ConnectionError) else 'upstream_error'
         g.error = type(e).__name__
