@@ -57,4 +57,28 @@ ROWS = [
         "why_no_unit": "jsdelivr 分支的输入是请求 URL 字符串，入口层才能覆盖 check_url 与改写顺序",
         "must_fail": "tests/test_handler.py::test_jsdelivr_redirects_blob_urls",
     },
+    {
+        "intent": "INT-14",
+        "clause": "回源请求不补 `Accept: */*` 等 requests 默认头",
+        "find": "requests.sessions.default_headers = lambda: CaseInsensitiveDict()",
+        "replace": "requests.sessions.default_headers = lambda: CaseInsensitiveDict({'Accept': '*/*'})",
+        "why_no_unit": "默认头是在 requests 的 prepare 阶段合并的，只有走入口层并用真实 prepare_request 才能看到合并结果",
+        "must_fail": "tests/test_functional_equivalence.py::test_requests_default_headers_are_not_injected_into_upstream",
+    },
+    {
+        "intent": "INT-15",
+        "clause": "上游服务器把 `//` 折叠成 `/` 之后，代理仍把回源地址还原成 `https://`",
+        "find": "u = u.replace('s:/', 's://', 1)",
+        "replace": "pass",
+        "why_no_unit": "折叠补偿发生在 handler() 的 URL 规整阶段，没有可单独调用的公开函数",
+        "must_fail": "tests/test_functional_equivalence.py::test_collapsed_double_slash_is_restored_before_upstream",
+    },
+    {
+        "intent": "INT-16",
+        "clause": "回源不传 `verify=False`，上游证书校验保持开启",
+        "find": "r = requests.request(method=request.method, url=url, data=request.data, headers=r_headers, stream=True, allow_redirects=allow_redirects)",
+        "replace": "r = requests.request(method=request.method, url=url, data=request.data, headers=r_headers, stream=True, allow_redirects=allow_redirects, verify=False)",
+        "why_no_unit": "verify 是回源调用的关键字参数，只能在入口层抓 kwargs 断言",
+        "must_fail": "tests/test_security.py::test_upstream_tls_verification_is_not_disabled",
+    },
 ]
