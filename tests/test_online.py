@@ -47,3 +47,4 @@ def test_real_upstream_serves_known_raw_file(client):
 
     assert resp.status_code == 200
     assert resp.data
+

@@ -16,5 +16,6 @@
 - 打穿方式：注释掉 `timeout=(5, 300)`，用挂起的上游跑一条请求
 - 反例：无 `timeout` 时请求挂到客户端放弃；加上后 5s 内失败
 - 用例：待补（需要可控的挂起上游；离线用本地 socket 模拟）
+- 意图：[INT-18](./intents.md)（未修，实现前不挂用例）
 - 来源：https://github.com/opensourceways/ascend-ci-deployment/issues/2463
 

@@ -64,6 +64,24 @@
 | S7.1 | `tests/integration/test_queue_limit.py::test_burst_over_workers_never_hangs` | workers+2 并发请求在预算内结束，状态 ∈ {200,504,502} | 在线 |
 | S7.2 | `tests/integration/test_queue_limit.py::test_service_recovers_after_burst` | 突发后 30s 内恢复 200 | 在线 |
 
+## C8 安全
+
+| 场景 | 用例 | 断言要点 | 状态 |
+|---|---|---|---|
+| S8.1 | `tests/test_security.py::test_upstream_tls_verification_is_not_disabled` | 回源 kwargs 里没有 `verify=False` | 绿 |
+| S8.2 | （未修，无用例） | 响应体与日志字段不含 `Authorization` / userinfo / query token | 待实现 |
+
+## C9 性能
+
+| 场景 | 用例 | 断言要点 | 状态 |
+|---|---|---|---|
+| S9.1 | （未修，无用例） | 上游静默时有界结束并释放连接 | 待实现 |
+| S9.2 | （未修，无用例） | 涓流时速率下限触发 | 待实现 |
+| S9.3 | （未修，无用例） | 超限立即 503，不排队 | 待实现 |
+| S9.4 | （未修，无用例） | 客户端断开后上游被释放 | 待实现 |
+| S9.5 | （未修，无用例） | 连接池复用，不每次握手 | 待实现 |
+| S9.6 | `tests/test_performance.py::test_response_body_is_streamed_not_buffered` | 假上游禁止整体读取，整体读则 500；正常流式则 200 且字节完整 | 绿 |
+
 ## 已知缺口
 
 | 缺口 | 处理 |
@@ -71,3 +89,4 @@
 | 真实 GitHub 链路、私有仓库 token、大文件 | 需外网与凭证，属在线用例；单测只验证逻辑 |
 | nginx / uWSGI 超时与 buffer | 属 `ascend-ci-deployment/manifests/gh-proxy`，部署层验证 |
 | `index.js`（CF Worker） | 独立实现，未纳入 |
+| 回源超时 / 速率下限 / 并发上限 / 断开释放 / 连接复用 | 未实现，按 INT-18~21 登记为「未修」，实现前不挂用例 |
