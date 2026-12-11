@@ -80,7 +80,7 @@
 | S9.3 | （未修，无用例） | 超限立即 503，不排队 | 待实现 |
 | S9.4 | （未修，无用例） | 客户端断开后上游被释放 | 待实现 |
 | S9.5 | （未修，无用例） | 连接池复用，不每次握手 | 待实现 |
-| S9.6 | `tests/test_online.py::test_real_upstream_large_asset_is_streamed_not_buffered` | 首字节时间 < 总耗时的 1/2 | 在线 |
+| S9.6 | `tests/test_performance.py::test_response_body_is_streamed_not_buffered` | 假上游禁止整体读取，整体读则 500；正常流式则 200 且字节完整 | 绿 |
 
 ## 已知缺口
 

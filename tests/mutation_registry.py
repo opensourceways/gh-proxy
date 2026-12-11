@@ -81,4 +81,12 @@ ROWS = [
         "why_no_unit": "verify 是回源调用的关键字参数，只能在入口层抓 kwargs 断言",
         "must_fail": "tests/test_security.py::test_upstream_tls_verification_is_not_disabled",
     },
+    {
+        "intent": "INT-22",
+        "clause": "回源响应只按块读取并按块转发，不整体读进内存（`content` / `text` 这类整体读取接口不被调用）",
+        "find": "        return Response(generate(), headers=headers, status=r.status_code)",
+        "replace": "        return Response(r.content, headers=headers, status=r.status_code)",
+        "why_no_unit": "整体读取发生在 proxy() 的响应构造处，只有入口层才能同时断言状态码与字节完整性",
+        "must_fail": "tests/test_performance.py::test_response_body_is_streamed_not_buffered",
+    },
 ]
