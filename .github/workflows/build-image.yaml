@@ -32,6 +32,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Unit tests (observability)
+        # 纯应用侧逻辑，不依赖 buildx；先跑，失败就不用等镜像构建
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --disable-pip-version-check flask requests
+          python3 -m unittest discover -s tests -v
+
       - name: Resolve image tag
         id: r
         run: |
