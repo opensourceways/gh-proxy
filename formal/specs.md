@@ -187,23 +187,52 @@ maintainer 签下的是**一条**性质，编号 **P-透传.1**，表述原文�
 
 ---
 
-## 部署层的「连接满」不在本模型里
+## 部署层：1000 并发 300s 内不许 502/500/504
 
-listen 队列满（nginx `connect()` 拿到 `EAGAIN` → 502）、worker 全忙超过
-`uwsgi_read_timeout` → 504、响应头超过 `uwsgi_buffer_size` → nginx 自己 502，
-都需要 nginx + uWSGI 进程，Flask 层观察不到。这一层由容器级集成测试看护：`.github/workflows/test.yaml` 的 `container` job
-（`docker build` 本仓库镜像 + `scripts/container_check.py`），覆盖项与生产一致——
-`tests/integration/nginx.prod.conf` 与 `UWSGI_PROCESSES=32` / `CHEAPER=16` /
-`CHEAPER_INITIAL=16`，假上游 `tests/integration/origin.py` 让容器不需要真实出网。
+Flask 层观察不到 nginx + uWSGI 的行为，这一层由容器级集成测试看护：
+`.github/workflows/test.yaml` 的 `container` job（`docker build` 本仓库镜像 +
+`scripts/container_check.py`）。假上游 `tests/integration/origin.py` 在容器内，
+不需要真实出网。
 
-两条断言（2026-12-14 本地实跑通过，用生产镜像）：
+### spec
+
+1000 个并发请求、观察 300 秒，期间**不许出现 502 / 500 / 504**。排队等待可以，失败不行。
+
+### 达成这个 spec 的配置（容器内实测通过）
+
+| 项 | 值 | 镜像/生产原值 | 不改会怎样 |
+|---|---|---|---|
+| `UWSGI_LISTEN` | `1024` | 未设 → uWSGI 默认 100 | 队列满 → nginx `connect()` EAGAIN → 502 |
+| `worker_connections` | `8192` | `1024` | 1000 客户端 + 1000 上游连接放不下 |
+| `worker_processes` | `auto` | `1` | 单 worker 承载不了 |
+| `worker_rlimit_nofile` | `16384` | 未设，容器 `ulimit -n` 1024 | fd 耗尽 |
+| `uwsgi_read_timeout` | `360s` | 默认 `60s` | 排队请求 60s 后 504 |
+| `uwsgi_send_timeout` | `360s` | 默认 `60s` | 同上 |
+| 缓冲 | 64k / 8×64k / 128k | 生产同值 | 回退 4k 会吞状态码（#2478） |
+| `net.core.somaxconn` | ≥ 1024 | 容器 4096；**生产 Pod 128** | `listen` 被静默截断 → 502 |
+| 上游超时 | 不设 | 不设 | 设短了会让 worker 提前返回 500 |
+
+前六项在仓库的 fixture 里：`tests/integration/nginx.main.conf`、
+`tests/integration/nginx.prod.conf`、`scripts/container_check.py` 的 `PROD_ENV` 与 `--ulimit`。
+
+### 断言与实跑（2026-12-14，容器内）
 
 | 编号 | 断言 | 实跑 |
 |---|---|---|
-| C1 | 上游 404 + 约 5.5KB 响应头必须原样到客户端（#2478 回归） | 客户端 404，上游 19 个响应头 |
-| C2 | listen 队列满 → nginx 502，且日志有 `connect() ... failed (11)` | 突发 200 并发：83 个 502、0 个 200，日志 83 次 |
+| C1 | 上游 404 + 约 5.5KB 响应头原样到客户端（#2478 回归） | 客户端 404，上游 19 个响应头 |
+| C3 | 1000 并发、观察 300s，无 502/500/504；nginx 日志无队列满拒绝、无 fd 耗尽 | 1000 个全部 pending（客户端超时），`failed(11)=0`、`too many open files=0` |
 
-仍测不到：ingress / ELB / WAF、节点 sysctl、真实上游网络。
+### 生产还差三件事（容器测不到）
+
+1. **生产 Pod `net.core.somaxconn=128`**：`UWSGI_LISTEN=1024` 会被静默截断成 128，
+   队列照样满。它是 unsafe sysctl，要 kubelet `--allowed-unsafe-sysctls` 或 privileged initContainer。
+2. **部署覆盖了容器 command**：生产的 `command` 直接跑 `/uwsgi-nginx-entrypoint.sh` +
+   `cp … conf.d/nginx.conf` + `exec /start.sh`，**本仓库的 `entrypoint.sh` 不执行**，
+   所以仓库提供的 `/app/nginx.conf`（主配置）不会生效；生产仍是镜像的
+   `worker_processes 1` / `worker_connections 1024`。要改主配置得改部署。
+3. **Pod 的 fd 上限**未核实（k8s 默认与节点有关），`worker_rlimit_nofile` 需要它够高。
+
+ingress 侧 `proxy-read-timeout 3600` 已满足 5 分钟窗口。
 
 ---
 

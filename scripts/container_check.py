@@ -39,14 +39,17 @@ PROD_ENV = {
     "UWSGI_PROCESSES": "32",
     "UWSGI_CHEAPER": "16",
     "UWSGI_CHEAPER_INITIAL": "16",
+    # 1000 并发不能被队列拒绝：backlog 必须 ≥ 1000（还需 net.core.somaxconn ≥ 1024）
+    "UWSGI_LISTEN": "1024",
 }
-# 生产 backlog：镜像的 /etc/uwsgi/uwsgi.ini 没有 listen，uWSGI 默认 100
-BACKLOG = 100
-WORKERS = 32
-BURST = WORKERS + BACKLOG + 68  # 200：足以打满队列
+# spec：1000 并发、观察 300s，期间不许出现 502/500/504
+BURST = 1000
+OBSERVE = 300
+CLIENT_TIMEOUT = 320  # 比观察窗口略长，保证 300s 内的错误状态码能被看到
 
 START_CMD = (
     "python3 /fixtures/origin.py 443 & sleep 2; "
+    "cp /fixtures/nginx.main.conf /etc/nginx/nginx.conf; "
     "cp /fixtures/nginx.prod.conf /etc/nginx/conf.d/nginx.conf; "
     "exec /start.sh"
 )
@@ -93,6 +96,7 @@ def start_container(image: str, certs: Path, logs: Path):
         cmd += ["--add-host", f"{host}:127.0.0.1"]
     cmd += ["-v", f"{certs}:/certs:ro", "-v", f"{FIXTURES}:/fixtures:ro",
             "-v", f"{logs}:/var/log/nginx",
+            "--ulimit", "nofile=16384:16384",
             "-e", "REQUESTS_CA_BUNDLE=/certs/ca.pem"]
     for key, value in PROD_ENV.items():
         cmd += ["-e", f"{key}={value}"]
@@ -140,31 +144,31 @@ def check_c1():
     return ok, f"客户端状态码={data['status']}（期望 404），上游响应头 {data['headers']} 个"
 
 
-def check_c2():
-    """worker 全被占住后，队列满必须变成 502。"""
+def check_c3():
+    """spec：1000 并发、观察 300s，期间不许有 502 / 500 / 504。"""
     url = "http://127.0.0.1:80/https://raw.githubusercontent.com/octocat/Hello-World/master/README"
     result = run(["docker", "exec", NAME, "python3", "/fixtures/burst.py",
-                  url, str(BURST), "8"], timeout=180)
+                  url, str(BURST), str(CLIENT_TIMEOUT)], timeout=OBSERVE + 120)
     if result.returncode != 0:
         return False, f"突发失败：{result.stderr.strip()[:200]}"
     data = json.loads(result.stdout.strip())
     counts = data["counts"]
-    # 日志目录已挂到宿主，直接读文件：容器满载时 docker exec 会很慢
+
     error_log = LOGS / "error.log"
-    refused = 0
-    if error_log.exists():
-        refused = error_log.read_text(encoding="utf-8", errors="replace").count(
-            "Resource temporarily unavailable")
+    log_text = error_log.read_text(encoding="utf-8", errors="replace") if error_log.exists() else ""
+    refused = log_text.count("Resource temporarily unavailable")
+    too_many_files = log_text.count("too many open files")
 
     problems = []
-    if counts.get("200"):
-        problems.append(f"出现 {counts['200']} 个 200（假透传）")
-    if not counts.get("502"):
-        problems.append("没有 502（队列满没有被拒绝）")
-    if refused == 0:
-        problems.append("nginx 日志里没有 connect() failed (11)")
-    detail = (f"突发 {data['total']} 并发 → {counts}；"
-              f"nginx error.log 里 failed (11) 出现 {refused} 次")
+    for code in ("502", "500", "504"):
+        if counts.get(code):
+            problems.append(f"出现 {counts[code]} 个 {code}")
+    if refused:
+        problems.append(f"nginx 日志有 {refused} 次队列满拒绝（failed (11)）")
+    if too_many_files:
+        problems.append(f"nginx 日志有 {too_many_files} 次 too many open files")
+    detail = (f"突发 {data['total']} 并发、观察 {OBSERVE}s → {counts}；"
+              f"nginx 日志：failed(11)={refused}、too many open files={too_many_files}")
     return not problems, detail + ("；问题：" + "；".join(problems) if problems else "")
 
 
@@ -202,7 +206,7 @@ def main() -> int:
             return 1
         failures = []
         for name, check in (("C1 大响应头不吞状态码", check_c1),
-                            ("C2 队列满 → 502", check_c2)):
+                            ("C3 1000 并发 300s 内无 502/500/504", check_c3)):
             ok, detail = check()
             print(f"  {'OK ' if ok else 'FAIL'} {name}：{detail}")
             if not ok:
