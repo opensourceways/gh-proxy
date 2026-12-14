@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
-"""元测试：意图、用例、改坏登记三者必须对得上。
+"""元测试：性质、用例、改坏登记三者必须对得上；意图台账保持自洽。
 
+用例上方写一行或多行 `# 性质：P-<意图号>.<序号> <一句话>`，声明它锁哪条性质。
 规则说明见 doc/meta_test.md。不联网、不导入被测模块。
 """
 
@@ -14,10 +15,13 @@ DOC_DIR = REPO / "doc"
 INTENT_DOC = DOC_DIR / "intents.md"
 
 INTENT_RE = re.compile(r"^## (INT-\d+)\s", re.MULTILINE)
-TAG_RE = re.compile(r"^# 意图：(\d+)\n((?:@[^\n]*\n)*)def (test_\w+)\(", re.MULTILINE)
+PROP_TAG_RE = re.compile(
+    r"((?:^# 性质：(P-\d+\.\d+)\s+(.+)\n)+)((?:@[^\n]*\n)*)def (test_\w+)\(",
+    re.MULTILINE)
+PROP_LINE_RE = re.compile(r"^# 性质：(P-\d+\.\d+)\s+(.+)$", re.MULTILINE)
 FORBIDDEN_IN_TESTS = {"size_limit", "CHUNK_SIZE"}
 HARNESS_FILES = {"test_doc_traceability.py"}
-# 明确不挂意图的用例（必须写理由），键是 文件::用例
+# 明确不挂性质的用例（必须写理由），键是 文件::用例
 DECLARED_OFF = {}
 WHY_BANNED = ("最佳实践", "为了稳定", "提升质量", "TODO")
 INTENT_FIELDS = ("- 在哪：", "- 要保证：", "- 为什么：", "- 来源：", "- 状态：")
@@ -34,16 +38,23 @@ def _intent_blocks():
 
 
 def _tagged_cases():
-    """{INT-01: [(file, func, chunk), ...]}，chunk 是标记到 def 之间的原文。"""
+    """{P-04.1: [(文件, 用例, 标记到 def 之间的原文, 一句话), ...]}。"""
     result = {}
     for path in sorted((REPO / "tests").glob("test_*.py")):
         if path.name in HARNESS_FILES:
             continue
         text = path.read_text(encoding="utf-8")
-        for match in TAG_RE.finditer(text):
-            num = f"INT-{match.group(1)}"
-            result.setdefault(num, []).append((path.name, match.group(3), match.group(2)))
+        for match in PROP_TAG_RE.finditer(text):
+            for pid, sentence in PROP_LINE_RE.findall(match.group(1)):
+                result.setdefault(pid, []).append(
+                    (path.name, match.group(5), match.group(4), sentence.strip()))
     return result
+
+
+def _intent_of(pid):
+    """P-04.1 → INT-04；P-DEP.1 → None（部署性质不挂意图）。"""
+    head = pid.split(".", 1)[0]
+    return None if head == "P-DEP" else f"INT-{head[2:]}"
 
 
 def _defined_tests(path):
@@ -52,7 +63,7 @@ def _defined_tests(path):
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")}
 
 
-# ---------------------------------------------------------------- 意图侧
+# ---------------------------------------------------------------- 意图台账
 
 def test_intents_are_parsed():
     blocks = _intent_blocks()
@@ -68,42 +79,86 @@ def test_every_intent_is_complete():
     assert not missing, f"意图缺字段：{missing}"
 
 
-def test_every_passing_intent_has_a_test():
+def test_every_intent_explains_why():
+    """「为什么」要写出不保证的后果，不能写口号。"""
+    problems = {}
+    for name, body in _intent_blocks().items():
+        why = next((l for l in body.splitlines() if l.startswith("- 为什么：")), "")
+        text = why.split("：", 1)[-1].strip()
+        if len(text) < 15:
+            problems[name] = "为什么太短"
+        elif any(word in text for word in WHY_BANNED):
+            problems[name] = f"为什么是口号：{text}"
+    assert not problems, f"意图的「为什么」没写后果：{problems}"
+
+
+# ---------------------------------------------------------------- 性质侧
+
+def test_properties_are_parsed():
     tagged = _tagged_cases()
+    assert len(tagged) >= 10, f"只解析到 {len(tagged)} 条性质，检查 `# 性质：P-xx.x 一句话` 格式"
+
+
+def test_property_ids_point_to_real_intents():
+    blocks = _intent_blocks()
+    ghosts = sorted({pid for pid in _tagged_cases()
+                     if _intent_of(pid) is not None and _intent_of(pid) not in blocks})
+    assert not ghosts, f"性质编号指向不存在的意图：{ghosts}"
+
+
+def test_property_sentences_are_consistent():
+    """同一条性质在多处声明时，一句话必须一致。"""
+    problems = {}
+    for pid, cases in _tagged_cases().items():
+        sentences = {sentence for _, _, _, sentence in cases}
+        if len(sentences) > 1:
+            problems[pid] = sorted(sentences)
+    assert not problems, f"同一性质声明了不同的一句话：{problems}"
+
+
+def test_every_passing_intent_has_a_property_case():
+    covered = {_intent_of(pid) for pid in _tagged_cases()} - {None}
     missing = [name for name, body in _intent_blocks().items()
-               if "- 状态：通过" in body and name not in tagged]
-    assert not missing, f"标「通过」但没有用例：{missing}"
+               if "- 状态：通过" in body and name not in covered]
+    assert not missing, f"标「通过」但没有用例挂到它的性质上：{missing}"
 
 
-def test_unfixed_or_pending_intent_has_no_test():
-    tagged = _tagged_cases()
-    offenders = [f"{name}（{body.split('- 状态：')[1].strip()[:2]}）"
-                 for name, body in _intent_blocks().items()
-                 if "- 状态：待补" in body or "- 状态：未修" in body
-                 for _ in [0] if name in tagged]
+def test_unfixed_or_pending_intent_has_no_property_case():
+    covered = {_intent_of(pid) for pid in _tagged_cases()} - {None}
+    offenders = [name for name, body in _intent_blocks().items()
+                 if ("- 状态：待补" in body or "- 状态：未修" in body) and name in covered]
     assert not offenders, f"未修/待补的意图不该有用例：{offenders}"
 
 
-def test_intent_references_exist():
-    blocks = _intent_blocks()
-    ghosts = [name for name in _tagged_cases() if name not in blocks]
-    assert not ghosts, f"用例标了不存在的意图：{ghosts}"
-
+# ---------------------------------------------------------------- 用例侧
 
 def test_every_test_file_is_accounted_for():
     files = {p.name for p in (REPO / "tests").glob("test_*.py")}
     tagged_files = {case[0] for cases in _tagged_cases().values() for case in cases}
     orphans = sorted(files - tagged_files - HARNESS_FILES)
-    assert not orphans, f"这些测试文件既没标意图也不在豁免表：{orphans}"
+    assert not orphans, f"这些测试文件既没标性质也不在豁免表：{orphans}"
 
 
-def test_intent_tests_are_not_skipped():
-    offenders = [f"{name}::{func}" for name, cases in _tagged_cases().items()
-                 for _, func, between in cases if "skip" in between or "xfail" in between]
-    assert not offenders, f"标了意图的用例不许 skip/xfail：{offenders}"
+def test_every_test_is_tagged_or_declared_off():
+    """逐条登记：每个 def test_ 要么标了性质，要么在 DECLARED_OFF 里写明理由。"""
+    tagged = {func for cases in _tagged_cases().values() for _, func, _, _ in cases}
+    problems = []
+    for path in sorted((REPO / "tests").glob("test_*.py")):
+        if path.name in HARNESS_FILES:
+            continue
+        for func in _defined_tests(path):
+            if func in tagged:
+                continue
+            if f"{path.name}::{func}" not in DECLARED_OFF:
+                problems.append(f"{path.name}::{func}")
+    assert not problems, "这些用例既没标性质也没登记豁免：" + ", ".join(problems)
 
 
-# ---------------------------------------------------------------- 用例侧
+def test_property_tests_are_not_skipped():
+    offenders = [f"{pid}::{func}" for pid, cases in _tagged_cases().items()
+                 for _, func, between, _ in cases if "skip" in between or "xfail" in between]
+    assert not offenders, f"标了性质的用例不许 skip/xfail：{offenders}"
+
 
 def test_tests_do_not_use_subject_constants():
     offenders = []
@@ -119,83 +174,43 @@ def test_tests_do_not_use_subject_constants():
 
 # ---------------------------------------------------------------- 改坏登记
 
-def test_registered_mutations_still_apply():
+def _rows():
     import sys
     sys.path.insert(0, str(REPO / "tests"))
     from mutation_registry import ROWS
+    return ROWS
 
+
+def test_registered_mutations_still_apply():
     source = (REPO / "app" / "main.py").read_text(encoding="utf-8")
-    bad = [f"{row['intent']}: find 出现 {source.count(row['find'])} 次"
-           for row in ROWS if source.count(row["find"]) != 1]
+    bad = [f"{row['property']}: find 出现 {source.count(row['find'])} 次"
+           for row in _rows() if source.count(row["find"]) != 1]
     assert not bad, "改坏行已失效（find 必须恰好出现一次）: " + ", ".join(bad)
 
 
-def test_mutation_rows_match_their_intent():
-    import sys
-    sys.path.insert(0, str(REPO / "tests"))
-    from mutation_registry import ROWS
-
-    intents = INTENT_DOC.read_text(encoding="utf-8")
+def test_mutation_rows_match_their_property():
+    tagged = _tagged_cases()
     problems = []
-    for row in ROWS:
-        if row["intent"] not in _intent_blocks():
-            problems.append(f"{row['intent']} 不存在")
-        if row["clause"] not in intents:
-            problems.append(f"{row['intent']} 的 clause 不是意图原文")
+    for row in _rows():
+        if row["property"] not in tagged:
+            problems.append(f"{row['property']} 没有用例声明它")
         file_part, _, func = row["must_fail"].partition("::")
         path = REPO / file_part
         if not path.exists() or func not in _defined_tests(path):
-            problems.append(f"{row['intent']} 的用例不存在：{row['must_fail']}")
-    assert not problems, "改坏登记与意图/用例不一致: " + ", ".join(problems)
-
-
-# ---------------------------------------------------------------- 补充检查
-
-def test_every_intent_explains_why():
-    """「为什么」要写出不保证的后果，不能写口号。"""
-    problems = {}
-    for name, body in _intent_blocks().items():
-        why = next((l for l in body.splitlines() if l.startswith("- 为什么：")), "")
-        text = why.split("：", 1)[-1].strip()
-        if len(text) < 15:
-            problems[name] = "为什么太短"
-        elif any(word in text for word in WHY_BANNED):
-            problems[name] = f"为什么是口号：{text}"
-    assert not problems, f"意图的「为什么」没写后果：{problems}"
-
-
-def test_every_test_is_tagged_or_declared_off():
-    """逐条登记：每个 def test_ 要么标了意图，要么在 DECLARED_OFF 里写明理由。
-
-    只查文件级不够——在已标意图的文件里新增一条没标的用例，原来会漏过去。
-    """
-    tagged = {func for cases in _tagged_cases().values() for _, func, _ in cases}
-    problems = []
-    for path in sorted((REPO / "tests").glob("test_*.py")):
-        if path.name in HARNESS_FILES:
-            continue
-        for func in _defined_tests(path):
-            if func in tagged:
-                continue
-            if f"{path.name}::{func}" not in DECLARED_OFF:
-                problems.append(f"{path.name}::{func}")
-    assert not problems, "这些用例既没标意图也没登记豁免：" + ", ".join(problems)
+            problems.append(f"{row['property']} 的用例不存在：{row['must_fail']}")
+    assert not problems, "改坏登记与性质/用例不一致: " + ", ".join(problems)
 
 
 def test_registered_rows_declare_layer_gap():
     """登记行要么有单元层用例（unit），要么写 why_no_unit 说明为什么没有。"""
-    import sys
-    sys.path.insert(0, str(REPO / "tests"))
-    from mutation_registry import ROWS
-
     problems = []
-    for row in ROWS:
+    for row in _rows():
         if row.get("unit"):
             path_part, _, func = row["unit"].partition("::")
             if not (REPO / path_part).exists() or func not in _defined_tests(REPO / path_part):
-                problems.append(f"{row['intent']}: unit 用例不存在")
+                problems.append(f"{row['property']}: unit 用例不存在")
         elif not row.get("why_no_unit", "").strip():
-            problems.append(f"{row['intent']}: 缺 why_no_unit")
+            problems.append(f"{row['property']}: 缺 why_no_unit")
     assert not problems, "登记行的层缺失没说明：" + ", ".join(problems)
 
 

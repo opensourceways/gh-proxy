@@ -10,7 +10,7 @@
 # Third Party Libraries
 import pytest
 
-# 意图：13
+# 性质：P-13.1 真实上游不存在的仓库在 `info/refs` 上返回 401
 @pytest.mark.online
 def test_real_upstream_missing_repo_returns_401(client):
     """不存在的仓库，git 智能 HTTP 由 GitHub 返回 401（防枚举），代理不许改成 404。"""
@@ -27,7 +27,7 @@ def test_real_upstream_missing_repo_returns_401(client):
     assert b"server error" not in resp.data
 
 
-# 意图：13
+# 性质：P-13.2 真实上游 raw 路径不存在时返回 404
 @pytest.mark.online
 def test_real_upstream_raw_missing_file_returns_404(client):
     resp = client.get(
@@ -38,7 +38,7 @@ def test_real_upstream_raw_missing_file_returns_404(client):
     assert resp.status_code == 404
 
 
-# 意图：13
+# 性质：P-13.3 真实上游已知 raw 文件原样返回
 @pytest.mark.online
 def test_real_upstream_serves_known_raw_file(client):
     resp = client.get(

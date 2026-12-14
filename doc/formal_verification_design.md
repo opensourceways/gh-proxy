@@ -58,7 +58,7 @@
 |---|---|
 | pytest 离线套件 | 已有：真实实现上的点性质 |
 | mutation_check | 已有：用例对已知退化是否敏感 |
-| intent_matrix | 已有：追溯完整性 |
+| intent_matrix | 已有：性质 ↔ 用例追溯完整性 |
 | online | 已有：自起服务 + 真实上游 |
 | formal | 新增：先 STALE，再验证器（D9） |
 
@@ -133,7 +133,7 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
 ```bash
 pytest tests -q -m 'not integration and not online'    # 离线用例
 python scripts/mutation_check.py                        # 改坏验证（10 行）
-python scripts/intent_matrix.py --check                 # 意图 ↔ 用例追溯
+python scripts/intent_matrix.py --check                 # 性质 ↔ 用例追溯
 python scripts/formal_check.py                          # 性质与模型
 python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 docker）
 ```
@@ -142,20 +142,22 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 |---|---|---|---|
 | pytest | 全绿 | 用例失败 | 修代码或修用例 |
 | mutation_check | 每行「不改坏绿、改坏红」 | 改坏后仍绿 / `find` 不唯一 | 补用例，或同步登记行 |
-| intent_matrix | 每个「通过 / 在线通过」意图都有用例 | 有意图没用例 | 补用例，或把状态改成未修/待补 |
+| intent_matrix | 每个「通过 / 在线通过」意图都有用例挂到它的性质 | 有意图没用例 | 补用例，或把状态改成未修/待补 |
 | formal | 退出 0（界限内通过） | 1 反例 / 2 stale / 3 无结论 / 4 配置错 | 1 → 第 4 步反例变用例；2 → 复审并同步模型；3 → 收紧界限；4 → 修规约或脚本 |
 | container | 部署 spec 达成 | 出现 502/500/504，或没跑完 | 改配置，或改 spec |
 
 改代码时的顺序（现有门禁只能抓「对不上」，抓不到「漏了」）：
 
 1. 改 `app/main.py` → `formal` 因 blob 变化报 stale（退出 2）；复审性质后更新 `doc/specs.md` 的 blob 行；
-2. 改 `doc/intents.md` 的「要保证」原文 → 同一提交里同步 `tests/mutation_registry.py` 的 `clause`，否则 `test_mutation_rows_match_their_intent` 红；
-3. 新增行为 → 先在 `doc/intents.md` 加意图，再写用例标 `# 意图：N`。
+2. 新增行为 → 先在 `doc/intents.md` 加意图，再写用例并在上方标 `# 性质：P-<意图号>.<序号> <一句话>`；
+3. 改性质编号或那一句描述 → 同步所有声明它的用例；改坏登记行按性质号引用，不引用意图原文。
 
 ### 2.7 能力地图与判据现状
 
-旧 `doc/scenario_model.md` 的 C1–C9 能力地图并入此处；场景级 S 编号与旧用例矩阵已删，
-追溯改由意图（`doc/intents.md`）与性质（`doc/specs.md`）承担。
+旧 `doc/scenario_model.md` 的 C1–C9 能力地图并入此处；场景级 S 编号与旧用例矩阵已删。
+用例挂**性质**（上方标 `# 性质：P-<意图号>.<序号> <一句话>`）；有模型的性质在
+`doc/specs.md` 写四段，单点性质只写用例上方那一行；`doc/intents.md` 是台账
+（要保证什么、为什么、来源、状态），性质编号用意图号回指它。
 
 | 能力 | 意图 | 现有判据 |
 |---|---|---|
@@ -190,7 +192,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 
 ## 4. 术语
 
-- **例子**：一条用例，即一个具体输入、一次具体执行。仓库里 29 条带 `# 意图：N` 的用例
+- **例子**：一条用例，即一个具体输入、一次具体执行。仓库里 29 条带 `# 性质：P-xx.x` 的用例
   就是 29 个例子；10 行改坏验证也是 10 个例子。
 - **反例**：验证器给出的、使某条性质为假的一次执行。
 - **判据**：可以执行、能给出结论的东西。本仓库只有三种：用例、模型、改坏。
@@ -223,25 +225,23 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 
 | 层 | 产物 | 回答的问题 |
 |---|---|---|
-| 结构核对 | `tests/test_doc_traceability.py`（14 条）、`scripts/intent_matrix.py --check` | 意图、用例、登记表、源码互相对得上吗 |
+| 结构核对 | `tests/test_doc_traceability.py`（16 条）、`scripts/intent_matrix.py --check` | 性质、用例、登记表、源码互相对得上吗 |
 | 改坏验证 | `tests/mutation_registry.py`（10 行）、`scripts/mutation_check.py` | 用例对某个已知改坏敏感吗 |
 | 在线层 | `tests/test_online.py`（3 条） | 真实上游下的行为是否与离线一致 |
 | 语义评审 | `.agents/skills/intent-case-review/` | 句子拆得对不对、取值贴不贴边界 |
 
 实跑（2026-12-14）：`pytest -m 'not integration and not online'` 55 passed、
-元测试 14 passed、`mutation_check` 10 行通过、`intent_matrix --check` 22 条意图 / 29 条用例。
+元测试 16 passed、`mutation_check` 10 行通过、`intent_matrix --check` 31 条性质 / 29 条用例。
 
 缺的一层：**没有任何东西去搜索"人还没想到的违反"，也没有任何东西在代码改动后
 重新检查"性质是否还成立"。** 这是文章第 3 步（运行验证）和"同步回模型"的缺位。
 
 粒度问题（可从仓库直接核对）：
 
-- 22 条意图里只有 10 条有登记行，且**每条恰好 1 行**；
-- 没有登记行的 12 条中，6 条状态是「通过」（INT-01、INT-03、INT-05、INT-09、INT-10、INT-11），
-  1 条「在线通过」（INT-13），5 条「未修」（INT-17…INT-21）；
-- 登记行的 `clause` 与「要保证」不是一一对应：INT-02 的「要保证」有三句
-  （白名单先收敛范围 / 黑名单支持 `*` 通配 / 命中返回 403 且不进代理），
-  登记行只覆盖后两句；INT-07 把"`blob` 改写成 `@`"与"域名换成 jsdelivr"并成一个 `clause`。
+- 22 条意图拆成 **31 条性质**（`P-<意图号>.<序号>`），29 条用例逐条声明它锁的性质；
+- 10 条性质有改坏登记行（每条恰好 1 行）；
+- 5 条性质有模型（`P-04.1`、`P-04.2`、`P-09.1`、`P-09.2`、`P-12.1`），其余 26 条只有用例；
+- 5 条意图状态是「未修」（INT-17…INT-21），既没有用例也没有性质。
 
 `doc/intents.md` 就是文章第 1 步的产出（读代码、文档、测试得出预期行为，连同来源）。
 它的问题不是"不是规约"，而是**粒度粗**：多数意图还只是一句话。
@@ -252,23 +252,23 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 
 ### D1 判据单元从「意图」降到「性质」
 
-- **主张**：意图表原文不动；每条意图下新增性质 `P-<意图号>.<序号>`，
-  判据（用例 / 模型 / 改坏）挂在性质上。
-- **依据**：INT-02 一句里有三句断言，登记表只用 1 行覆盖了后两句；INT-07 把两件事并成一个
-  `clause`（见第 5 节）。
+- **主张**：每条意图下拆出性质 `P-<意图号>.<序号>`，用例在上方声明它锁的性质，
+  判据（用例 / 模型 / 改坏）挂在性质上；意图台账只记要保证什么、为什么、来源、状态。
+- **依据**：INT-02 一句里有三句断言（白名单收敛 / 黑名单通配 / 命中 403），拆成
+  `P-02.1`、`P-02.2`、`P-02.3` 之后每条性质才有一句可判定的断言（见第 5 节）。
 - **代价**：22 条意图要拆成若干条性质，拆句有主观性，需要评审规则。
 - **备选**：一条意图一个模型。模型会含糊到写不出不变式。
 - **我的判断**（文章只说"写下性质"，没规定粒度）。
 
 ### D2 性质放哪：新增 `doc/specs.md`，用 INT 编号做外键
 
-- **主张**：性质、条件、界限、结论写在 `doc/specs.md`，用 `意图：INT-xx` 回指；
-  `doc/intents.md` **可以改**——改「要保证」原文时必须在同一提交里同步
-  `tests/mutation_registry.py` 的 `clause`，否则机检红。性质不写进 `doc/intents.md`。
-- **依据**：登记行的 `clause` 必须原样引用「要保证」原文且机检子串
-  （`test_mutation_rows_match_their_intent`）；原文与登记行同步改就不打断机检
-  （`1740c06` 就是这么做的）。
-- **代价**：两份文档，存在漂移；需要一条机检保证外键有效。
+- **主张**：有模型的性质（条件 / 假设 / 界限 / 结论）写在 `doc/specs.md`；
+  单点性质只写用例上方那一行 `# 性质：P-xx.x 一句话`。编号里的意图号回指
+  `doc/intents.md`，性质不写进那份台账。
+- **依据**：`formal/spec.py` 要从 `doc/specs.md` 里按行抓 `被建模文件`、`blob` 和
+  `## P-xx.x` 的顺序，混进台账散文会让解析变脆；单点性质没有界限和假设可写。
+- **代价**：性质分散在两处（`doc/specs.md` 与用例注释），需要机检保证编号与一句话一致
+  （`test_property_sentences_are_consistent`、`test_property_ids_point_to_real_intents`）。
 - **备选**：写进 `doc/intents.md`。单一真源，但原文会动、机检全断、人维护范围扩大。
 - **我的判断**（风险取舍）。
 
@@ -349,10 +349,11 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
   | 执行者 | CI 的 `formal-check` job，不依赖谁记得 |
   | 后果 | 反例、`STALE`、无结论都拦合并（退出 1 / 2 / 3），不放行 |
 
-  追溯改造（`intent_matrix.py --check` 主语换成性质、五向追溯）**移到阶段 3**，不在本 PR 做，
+  性质级挂靠（用例标 `# 性质：P-xx.x`、`intent_matrix.py` 主语换成性质）已在本 PR 落地；
+  剩下的五向追溯（意图 → 性质 → 判据 → 模型/用例 → 源码）**移到阶段 3**，
   见 §8 的阶段划分。
 - **依据**：目标里"自动重跑"的落点就是这三要素；没有门禁，维护没有触发器。
-- **代价**：分阶段迁移——阶段 0 只落 `formal` job 与 `STALE`，性质级追溯要等阶段 3；
+- **代价**：分阶段迁移——阶段 0 落 `formal` job、`STALE` 与性质级挂靠，五向追溯要等阶段 3；
   中间态靠 `doc/intents.md` 的意图级追溯兜底。
 - **备选**：全部塞进本 PR。改动面过大，评审会失焦（D12 的理由）。
 - **我的判断**。
@@ -412,18 +413,18 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 | **0（本 PR）** | `doc/specs.md`（A 5 条 + C 3 条）、`scripts/formal_check.py`（枚举 + 排队算术 + STALE）、`formal` job、`tests/integration/ACCEPTANCE.md`、文档矛盾清理、删除旧场景文档 | 四个门禁全绿；`formal` 的四种结论都能实跑 |
 | 1 | 工具适配与降噪：性质形态 → 验证手段的映射（哪些归性质测试、哪些才建模型）；STALE 从整文件 blob 收窄到符号级；豁免清单 | 每条性质写明用什么手段、为什么；STALE 误报下降 |
 | 2 | 异步重写压测：流式资源释放、不挂死的有状态 / 活性模型；`formal-spec-review`（含空真性检验） | 出现一次「模型红、用例没红」（D12） |
-| 3 | 追溯切换：`intent_matrix.py` 主语换成性质、五向追溯 | 每条性质必须有判据，机器可查 |
+| 3 | 五向追溯：意图 → 性质 → 判据 → 模型/用例 → 源码 | 每条性质必须有判据，机器可查 |
 
 | 文件 | 动作 | 本 PR 状态 |
 |---|---|---|
-| `doc/intents.md` | 第 1 步产物；改「要保证」必须同一提交同步登记行 `clause` | 已改（`1740c06`：INT-12、INT-17） |
+| `doc/intents.md` | 台账：要保证什么、为什么、来源、状态；性质编号用意图号回指 | 已改（`1740c06`：INT-12、INT-17；本次改标签说明） |
 | `doc/meta_test.md` | 判据规则（四道关） | 已改（修过期描述、删旧场景引用） |
 | `doc/scenario_model.md`、`doc/test_case_design.md`、`doc/regression_scenarios.md` | 旧 CAP/SC 分层与 REG 表，已被意图 + 性质取代 | **已删**（能力地图并入 §2.7） |
 | `doc/specs.md` | 性质（声明式输入），四段式（D2、D6）；按 **P 编号 + 族**分节 | **已落地 8 条**（A 5 条 + C 3 条） |
 | `formal/` | 模型代码：`passthrough.py`（A1）、`unreachable.py`（A2）、`capacity.py`（C）、`spec.py`（读规约 + STALE）、`runtime.py`（起服务与记账） | **已落地** |
 | `scripts/formal_check.py` | 入口（CLI）：读规约 → STALE → 跑三个模型 → 退出码 0 / 1 / 2 / 3 / 4（D4、D9） | **已落地** |
 | `.github/workflows/test.yaml` | `formal` job、`container` job | **已落地** |
-| `tests/test_doc_traceability.py` | 去掉依赖旧场景文档的两条（16 → 14 条） | 已改 |
+| `tests/test_doc_traceability.py` | 去掉依赖旧场景文档的两条、改成性质挂靠（16 条） | 已改 |
 | `tests/mutation_registry.py` | 不动（D7） | 未动 |
 | `tests/integration/ACCEPTANCE.md` | 部署层集成验收标准（不属于五步工作流） | **已落地** |
 | `formal/<工具相关>` | 外部验证工具（D5，工具待定） | 未做（当前用枚举与算术代替） |
