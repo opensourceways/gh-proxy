@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""形式化检查（第一批性质）：透传不变式 4 条 + 有界枚举 + 三态结论 + STALE 检测。
+"""形式化检查：透传不变式 4 条 + 上游不可达 1 条，有界枚举 + 三态结论 + STALE 检测。
 
-    python scripts/formal_check.py                  # 跑全部 4 条
+    python scripts/formal_check.py                  # 跑全部 5 条
     python scripts/formal_check.py --deadline 30    # 改单次枚举时限
 
 三态与退出码（设计 D4）：
@@ -15,7 +15,11 @@
 | config-error（规约与脚本不一致） | 3 |
 
 规约在 `formal/specs.md`：读 `被建模文件` / `blob` 做 STALE 比对，核对性质编号
-与本脚本实现的编号一致，然后按共用界限枚举 2880 个组合。
+与本脚本实现的编号一致，然后跑两个阶段：
+
+- 第一阶段（透传族）：9 状态码 × 64 头子集 × 5 种 body = 2880 组合；
+- 第二阶段（上游不可达族）：2 种失败形态 × 3 条路径 × 2 种 token 形态 = 12 组合，
+  异常用真实 `requests` 打本地不可达 / 静默端点取得，类型与文本都不造假。
 
 两个实现要点：
 
@@ -28,9 +32,9 @@
 
 # Standard Library
 import argparse
-import itertools
 import logging
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -44,7 +48,7 @@ from werkzeug.serving import make_server
 REPO = Path(__file__).resolve().parents[1]
 SPECS = REPO / "formal" / "specs.md"
 
-# ---- 共用界限（与 formal/specs.md 的「共用设定」一致） ----
+# ---- 第一阶段：透传族（与 formal/specs.md 的「共用设定」一致） ----
 STATUSES = (200, 206, 301, 302, 401, 403, 404, 500, 502)
 OPTIONAL_HEADERS = {
     "Content-Type": "text/plain; charset=utf-8",
@@ -63,13 +67,23 @@ CLIENT_HEADERS = {
 }
 PATH = "/github.com/octocat/Hello-World/archive/master.zip"
 
-PROPERTIES = ("P-04.1", "P-04.2", "P-09.1", "P-09.2")
+# ---- 第二阶段：上游不可达族 ----
+FAILURE_PATHS = (
+    "/github.com/octocat/Hello-World/archive/master.zip",
+    "/https://raw.githubusercontent.com/octocat/Hello-World/master/README",
+    "/github.com/octocat/Hello-World/info/refs?service=git-upload-pack",
+)
+FAILURE_KINDS = ("ConnectionError", "ReadTimeout")
+TOKEN = "token=abc123"
+TOKEN_VALUE = "abc123"
+
+PROPERTIES = ("P-04.1", "P-04.2", "P-09.1", "P-09.2", "P-12.1")
 
 
 class _ImportTimeResponse:
     """只用于 import 阶段的占位响应，不参与任何断言。"""
 
-    text = "<html><body>gh-proxy index</body></html>"
+    text = "<html><body>gh-proxy index</html></html>"
     content = b"\x00\x01favicon"
 
 
@@ -117,6 +131,17 @@ def _load_app():
     return ghproxy
 
 
+def _short(value, limit=40):
+    """反例里的头值可能很长（Set-Cookie 4000 字符），只打印前若干字符。"""
+    text = repr(value)
+    return text if len(text) <= limit else f"{text[:limit]}…（共 {len(text)} 字符）"
+
+
+def _describe(status, headers, body):
+    picked = sorted(k for k in headers if k != "Content-Length")
+    return f"status={status} headers={picked} body={len(body)}B"
+
+
 def _combos():
     names = list(OPTIONAL_HEADERS)
     for status in STATUSES:
@@ -128,15 +153,24 @@ def _combos():
                 yield status, dict(headers), b"x" * size
 
 
-def _short(value, limit=40):
-    """反例里的头值可能很长（Set-Cookie 4000 字符），只打印前若干字符。"""
-    text = repr(value)
-    return text if len(text) <= limit else f"{text[:limit]}…（共 {len(text)} 字符）"
+def _start_silent_listener():
+    """接受连接后永不响应，用来制造真实的 ReadTimeout。"""
+    server = socket.socket()
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind(("127.0.0.1", 0))
+    server.listen(64)
+    port = server.getsockname()[1]
 
+    def loop():
+        while True:
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            threading.Thread(target=conn.recv, args=(1,), daemon=True).start()
 
-def _describe(status, headers, body):
-    picked = sorted(k for k in headers if k != "Content-Length")
-    return f"status={status} headers={picked} body={len(body)}B"
+    threading.Thread(target=loop, daemon=True).start()
+    return server, port
 
 
 def main() -> int:
@@ -150,7 +184,7 @@ def main() -> int:
     if current != recorded:
         print(f"FORMAL_RESULT: stale（{modeled} 的 blob 变了："
               f"规约记 {recorded[:12]}，当前 {current[:12]}）")
-        print("模型没跟上代码：复审这 4 条性质后更新 formal/specs.md 的 blob 行。")
+        print("模型没跟上代码：复审这 5 条性质后更新 formal/specs.md 的 blob 行。")
         return 2
 
     original_request = requests.request
@@ -165,18 +199,17 @@ def main() -> int:
         return queue.pop(0)
 
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
-    requests.request = fake_upstream
     server = make_server("127.0.0.1", 0, ghproxy.app)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     base = f"http://127.0.0.1:{server.server_port}"
+    silent, silent_port = _start_silent_listener()
 
-    first = {}
-    counts = {name: 0 for name in PROPERTIES}
-    total = 0
-    started = time.monotonic()
-    incomplete = False
+    first, counts = {}, {name: 0 for name in PROPERTIES}
+    total, started, incomplete = 0, time.monotonic(), False
     try:
+        # ---------------- 第一阶段：透传族 ----------------
+        requests.request = fake_upstream
         for status, headers, body in _combos():
             if time.monotonic() - started > args.deadline:
                 incomplete = True
@@ -184,11 +217,10 @@ def main() -> int:
             total += 1
             queue.append(_FakeUpstream(status, headers, body))
             resp = original_request("GET", base + PATH, headers=CLIENT_HEADERS,
-                                    allow_redirects=False, timeout=10)
+                                    allow_redirects=False, timeout=10, stream=True)
             sent = {k.lower(): v for k, v in (calls[-1]["headers"] or {}).items()}
             combo = _describe(status, headers, body)
 
-            # P-04.1 出站请求头 = 客户端请求头 − Host
             problems = []
             if "host" in sent:
                 problems.append("出站头里带了 Host")
@@ -200,26 +232,64 @@ def main() -> int:
                 counts["P-04.1"] += 1
                 first.setdefault("P-04.1", f"{combo} → " + "；".join(problems))
 
-            # P-04.2 状态码透传
             if resp.status_code != status:
                 counts["P-04.2"] += 1
                 first.setdefault("P-04.2", f"{combo} → 客户端拿到 {resp.status_code}")
 
-            # P-09.1 body 字节透传
             if resp.content != body:
                 counts["P-09.1"] += 1
                 first.setdefault("P-09.1",
-                                 f"{combo} → 客户端拿到 {len(resp.content)}B，前 16 字节 {resp.content[:16]!r}")
+                                 f"{combo} → 客户端拿到 {len(resp.content)}B，"
+                                 f"前 16 字节 {resp.content[:16]!r}")
 
-            # P-09.2 响应头 ⊇ 上游头
             missing = [f"{name}（上游 {_short(value)}，客户端 {_short(resp.headers.get(name))}）"
                        for name, value in headers.items() if resp.headers.get(name) != value]
             if missing:
                 counts["P-09.2"] += 1
                 first.setdefault("P-09.2", f"{combo} → " + "；".join(missing))
+            resp.close()
+
+        # ---------------- 第二阶段：上游不可达族 ----------------
+        if not incomplete:
+            for kind in FAILURE_KINDS:
+                for path in FAILURE_PATHS:
+                    for with_token in (False, True):
+                        if time.monotonic() - started > args.deadline:
+                            incomplete = True
+                            break
+                        total += 1
+                        query = path + ("&" if "?" in path else "?") + TOKEN if with_token else path
+                        target = ("http://127.0.0.1:1" if kind == "ConnectionError"
+                                  else f"http://127.0.0.1:{silent_port}") + query
+                        try:
+                            original_request("GET", target,
+                                             timeout=2 if kind == "ConnectionError" else 0.3)
+                            raise AssertionError(f"预期 {kind} 但上游调用成功了")
+                        except Exception as exc:  # 真实异常，类型与文本都不造假
+                            failure = exc
+
+                        def raiser(method=None, url=None, _exc=failure, **kwargs):
+                            raise _exc
+
+                        requests.request = raiser
+                        resp = original_request("GET", base + query, headers=CLIENT_HEADERS,
+                                                allow_redirects=False, timeout=10)
+                        combo = f"{kind} path={path} token={with_token}"
+                        body_text = resp.text
+
+                        problems = []
+                        if resp.status_code not in (500, 502):
+                            problems.append(f"状态码 {resp.status_code} 不是代理失败码 {{500,502}}")
+                        if with_token and TOKEN_VALUE in body_text:
+                            problems.append(f"body 回显了客户端 token：{_short(body_text, 80)}")
+                        if problems:
+                            counts["P-12.1"] += 1
+                            first.setdefault("P-12.1", f"{combo} → " + "；".join(problems))
+                        requests.request = fake_upstream
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        silent.close()
         requests.request = original_request
 
     elapsed = time.monotonic() - started
