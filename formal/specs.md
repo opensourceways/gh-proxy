@@ -49,7 +49,12 @@ maintainer 签下的是**一条**性质，编号 **P-透传.1**，表述原文�
   - "出站头"指应用传给 `requests` 的 `headers`，不含 urllib3 在传输层补的头（INT-14 另管）；
   - 客户端显式发送 4 个头（`X-Client-Probe`、`Accept`、`User-Agent`、`Accept-Encoding`），
     避免 `requests` 默认头不确定；不发送 hop-by-hop 头（如 `Connection`），因为 WSGI 服务器会剥掉；
-  - 不建模：无 `Content-Length`（chunked）响应、并发、超时、真实上游。
+  - 不建模：无 `Content-Length`（chunked）响应、并发、超时、真实上游；
+  - **上游不可达时本性质不适用**：连接被拒 / 连接池满 / 超时都意味着没有上游响应，
+    无从透传。该路径由 INT-12 覆盖（`tests/test_proxy.py::test_upstream_error_becomes_500_with_message`
+    + 改坏行），当前行为是 500 + `server error <异常文本>`——不是透传。
+    应用层每次调用 `requests.request()` 新建 Session，不共享连接池，所以不存在跨请求的池满；
+    部署侧 listen 队列满（nginx 502）不在本仓库。
 - 时限：单次枚举 120 秒（`--deadline` 可改）。
 
 ---
