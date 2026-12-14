@@ -194,7 +194,7 @@ def _error_stage(e):
     stages = getattr(_phase_local, 'stages', set())
     if 'connect' not in stages:
         return 'connect'
-    if 'tls' not in stages:
+    if 'tls' not in stages and 'tls_skipped' not in stages:
         return 'tls'
     return 'header'
 
@@ -215,6 +215,8 @@ class _TimedHTTPConnection(HTTPConnection):
         finally:
             _record_phase('connect_s', time.perf_counter() - started)
         _mark_stage('connect')
+        # plain HTTP 没有 TLS 阶段，显式标记跳过，避免等响应头失败被归到 tls
+        _mark_stage('tls_skipped')
         return conn
 
 

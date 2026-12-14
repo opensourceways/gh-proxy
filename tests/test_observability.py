@@ -209,6 +209,13 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(recs[0]['error_stage'], 'dns')
         self.assertEqual(recs[0]['errno'], -2)
 
+    def test_plain_http_header_error_is_not_classified_as_tls(self):
+        main._reset_phases()
+        main._mark_stage('connect')
+        main._mark_stage('tls_skipped')
+        stage = main._error_stage(requests.ConnectionError(ConnectionResetError(104, 'reset')))
+        self.assertEqual(stage, 'header')
+
     def test_second_hop_failure_does_not_reuse_first_hop_phases(self):
         calls = {'n': 0}
 
