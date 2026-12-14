@@ -151,4 +151,8 @@ class Harness:
 
     def get(self, path, **kwargs):
         """打自起的 gh-proxy。"""
-        return self.original_request("GET", self.base + path, **kwargs)
+        return self.request("GET", path, **kwargs)
+
+    def request(self, method, path, **kwargs):
+        """打自起的 gh-proxy；永远用原始 requests.request，不受上游补丁影响。"""
+        return self.original_request(method, self.base + path, **kwargs)

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """改坏验证：不做改坏时用例必须绿，改坏后必须红。
 
-用法：``python scripts/mutation_check.py [--only INT-04]``
+用法：``python scripts/mutation_check.py [--only S1-01]``
 
 对每条登记行：
 1. 用原代码跑 ``must_fail``，必须通过；

@@ -5,28 +5,36 @@
 （S3-01 / S3-02 / S3-03），并枚举上游耗时给出容量边界。
 
 参数不写死：`scripts/container_check.py` 的常量、`tests/integration/nginx.prod.conf`
-的 `uwsgi_read_timeout`、`net.core.somaxconn`（可用环境变量 `SOMAXCONN` 覆盖）。
+的 `uwsgi_read_timeout`。
+
+`somaxconn` **钉成两个 profile**，不读宿主机 `/proc`：CI 的结论不能因为 runner 镜像
+换了默认 sysctl 就变红变绿。
+
+- `CONTAINER_SOMAXCONN`：容器实测值，性质按它判；
+- `PROD_SOMAXCONN`：生产 Pod 实测值（2026-12-14），只打印，不参与判定；
+- 环境变量 `SOMAXCONN` 覆盖容器 profile，用于临时评估别的目标。
 """
 
 # Standard Library
 import os
-import pathlib
 import re
 import sys
 
 # Local Modules
 from .runtime import REPO
 
+CONTAINER_SOMAXCONN = 4096   # 容器实测，见 tests/integration/ACCEPTANCE.md
+PROD_SOMAXCONN = 128         # 生产 Pod 实测 2026-12-14
 
-def deployment_config():
+
+def deployment_config(somaxconn=None):
     sys.path.insert(0, str(REPO / "scripts"))
     import container_check
 
     conf = (REPO / "tests" / "integration" / "nginx.prod.conf").read_text(encoding="utf-8")
     read_timeout = re.search(r"uwsgi_read_timeout\s+(\d+)s", conf)
-    somaxconn = os.environ.get("SOMAXCONN")
     if somaxconn is None:
-        somaxconn = pathlib.Path("/proc/sys/net/core/somaxconn").read_text().strip()
+        somaxconn = os.environ.get("SOMAXCONN", CONTAINER_SOMAXCONN)
     return {
         "workers": int(container_check.PROD_ENV["UWSGI_PROCESSES"]),
         "listen": int(container_check.PROD_ENV["UWSGI_LISTEN"]),
@@ -39,16 +47,25 @@ def deployment_config():
 
 
 def capacity(cfg, delay):
-    """给定上游单请求耗时，返回 (有效 backlog, 最大排队等待, 排空时间)。"""
+    """给定上游单请求耗时 T，返回 (有效 backlog, 最大排队等待, 排空时间)。"""
     batches = -(-cfg["requests"] // cfg["workers"])  # ceil
     return (min(cfg["listen"], cfg["somaxconn"]),
             batches * delay,
             batches * delay)
 
 
+def _describe(cfg):
+    effective_backlog, max_wait, drain = capacity(cfg, cfg["delay"])
+    ok_delays = [d for d in range(1, 31)
+                 if min(cfg["listen"], cfg["somaxconn"]) >= cfg["requests"]
+                 and capacity(cfg, d)[1] <= cfg["read_timeout"]
+                 and capacity(cfg, d)[2] <= cfg["consume_window"]]
+    return effective_backlog, max_wait, drain, ok_delays
+
+
 def run(result):
     cfg = deployment_config()
-    effective_backlog, max_wait, drain = capacity(cfg, cfg["delay"])
+    effective_backlog, max_wait, drain, ok_delays = _describe(cfg)
 
     if effective_backlog < cfg["requests"]:
         result.violate(
@@ -61,14 +78,16 @@ def run(result):
     if drain > cfg["consume_window"]:
         result.violate("S3-03", f"排空 {drain}s > 窗口 {cfg['consume_window']}s")
 
-    # 枚举上游耗时，给出「spec 还能成立的最大 T」——这才是可宣布的容量边界
-    ok_delays = [d for d in range(1, 31)
-                 if min(cfg["listen"], cfg["somaxconn"]) >= cfg["requests"]
-                 and capacity(cfg, d)[1] <= cfg["read_timeout"]
-                 and capacity(cfg, d)[2] <= cfg["consume_window"]]
-    print(f"  部署容量：N={cfg['requests']} W={cfg['workers']} backlog={effective_backlog} "
+    print(f"  容器 profile（判定用，somaxconn={cfg['somaxconn']}）："
+          f"N={cfg['requests']} W={cfg['workers']} backlog={effective_backlog} "
           f"read_timeout={cfg['read_timeout']}s 窗口={cfg['consume_window']}s")
     print(f"  配置点 T={cfg['delay']}s：最大排队等待 {max_wait}s、排空 {drain}s")
     print(f"  spec 成立的上游耗时范围：T ∈ [{ok_delays[0] if ok_delays else '-'},"
           f"{ok_delays[-1] if ok_delays else '-'}] 秒"
           f"（超出就要加 worker 或放宽窗口）")
+
+    prod = deployment_config(PROD_SOMAXCONN)
+    prod_backlog, prod_wait, prod_drain, prod_ok = _describe(prod)
+    verdict = "成立" if prod_backlog >= prod["requests"] else "**不成立**"
+    print(f"  生产 profile（只打印，somaxconn={prod['somaxconn']}）："
+          f"backlog={prod_backlog} 最大排队等待 {prod_wait}s 排空 {prod_drain}s → {verdict}")

@@ -157,7 +157,7 @@ def test_upstream_error_becomes_500_with_message(client, gh, monkeypatch):
 
     assert resp.status_code == 500
     assert resp.data == b"server error"
-    # 异常文本含上游 URL 的 path/query，回显会把客户端凭据写进响应体（INT-17）
+    # 异常文本含上游 URL 的 path/query，回显会把客户端凭据写进响应体（S2-09）
     assert b"token=abc123" not in resp.data
     assert b"upstream down" not in resp.data
 
