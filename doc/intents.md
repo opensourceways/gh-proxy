@@ -24,7 +24,7 @@
 | F6 失败兜底 | `except Exception` | `app/main.py:188` |
 | F7 首页/静态 | `GET /`、`/favicon.ico` | `app/main.py` index 分支 |
 | F8 流式读取 | `iter_content` | `app/main.py:76` |
-| F9 部署侧缓冲/队列 | nginx + uWSGI | 见 `doc/regression_scenarios.md` |
+| F9 部署侧缓冲/队列 | nginx + uWSGI | 见 `tests/integration/ACCEPTANCE.md` |
 
 ## INT-01 只代理 GitHub 的已知路径形态
 - 维度：安全

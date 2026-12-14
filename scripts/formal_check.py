@@ -108,7 +108,7 @@ def _read_spec():
     declared = tuple(re.findall(r"^## (P-(?:\d+|DEP)\.\d+)\s", text, re.MULTILINE))
     if not modeled or not blob:
         print("FORMAL_RESULT: config-error（formal/specs.md 缺 被建模文件 或 blob 行）")
-        raise SystemExit(3)
+        raise SystemExit(4)
     if declared != PROPERTIES:
         print(f"FORMAL_RESULT: config-error（规约声明 {declared}，脚本实现 {PROPERTIES}）")
         raise SystemExit(3)
@@ -373,8 +373,8 @@ def main() -> int:
         return 1
     if incomplete:
         print(f"FORMAL_RESULT: incomplete（跑完 {total} 个组合后超时）")
-        print("⚠️ 无结论 ≠ 通过：设计 §2.3 把它算红，D4 说不失败——处置待人定（§10）。")
-        return 0
+        print("⚠️ 无结论 ≠ 通过：拦合并（退出 3）。收紧界限或修脚本后重跑。")
+        return 3
     print(f"FORMAL_RESULT: bounded-pass（{total} 个组合全部满足，{elapsed:.2f}s）")
     return 0
 

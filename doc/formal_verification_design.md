@@ -43,7 +43,7 @@
 | 1 Generate Specifications | agent 起草，人给目标 | 性质 + 条件 + 假设 | `doc/intents.md`（意图）+ `formal/specs.md`（性质，D2） |
 | 2 Build Models | agent | 模型 + 界限 | `scripts/formal_check.py`（有界枚举；验证工具仍未定） |
 | 3 Run Formal Verification | CI（本仓库）；文章里是 agent | 反例 / 界限内通过 / 未完成 | `formal-check`（D9） |
-| 4 Generate Test Cases | agent 起草，人确认能复现 | e2e 用例 | `tests/`（D10） |
+| 4 Generate Test Cases | agent 起草并跑复现（机械动作）；人确认怎么处置 | e2e 用例 | `tests/`（D10） |
 | 5 Fix Bugs | agent 提修复，人审 | 修复 + 模型同步 + 回写代码 | 代码 + 模型（D7、D10） |
 
 人的介入点：第 1 步选性质并签规约；第 2 步审模型保真；第 4 步确认反例怎么处置；
@@ -126,6 +126,57 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
 
 一句话：人负责"保证什么"和"签不签字"，agent 负责"怎么保证"。
 
+### 2.6 怎么用（入口与判定）
+
+本地跑全部门禁（与 CI 同一套命令）：
+
+```bash
+pytest tests -q -m 'not integration and not online'    # 离线用例
+python scripts/mutation_check.py                        # 改坏验证（10 行）
+python scripts/intent_matrix.py --check                 # 意图 ↔ 用例追溯
+python scripts/formal_check.py                          # 性质与模型
+python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 docker）
+```
+
+| 门禁 | 绿 | 红 | 红了回哪一步 |
+|---|---|---|---|
+| pytest | 全绿 | 用例失败 | 修代码或修用例 |
+| mutation_check | 每行「不改坏绿、改坏红」 | 改坏后仍绿 / `find` 不唯一 | 补用例，或同步登记行 |
+| intent_matrix | 每个「通过 / 在线通过」意图都有用例 | 有意图没用例 | 补用例，或把状态改成未修/待补 |
+| formal | 退出 0（界限内通过） | 1 反例 / 2 stale / 3 无结论 / 4 配置错 | 1 → 第 4 步反例变用例；2 → 复审并同步模型；3 → 收紧界限；4 → 修规约或脚本 |
+| container | 部署 spec 达成 | 出现 502/500/504，或没跑完 | 改配置，或改 spec |
+
+改代码时的顺序（现有门禁只能抓「对不上」，抓不到「漏了」）：
+
+1. 改 `app/main.py` → `formal` 因 blob 变化报 stale（退出 2）；复审性质后更新 `formal/specs.md` 的 blob 行；
+2. 改 `doc/intents.md` 的「要保证」原文 → 同一提交里同步 `tests/mutation_registry.py` 的 `clause`，否则 `test_mutation_rows_match_their_intent` 红；
+3. 新增行为 → 先在 `doc/intents.md` 加意图，再写用例标 `# 意图：N`。
+
+### 2.7 能力地图与判据现状
+
+旧 `doc/scenario_model.md` 的 C1–C9 能力地图并入此处；场景级 S 编号与旧用例矩阵已删，
+追溯改由意图（`doc/intents.md`）与性质（`formal/specs.md`）承担。
+
+| 能力 | 意图 | 现有判据 |
+|---|---|---|
+| C1 URL 识别 | INT-01 | 用例；**无改坏行** |
+| C2 访问控制（白 → 黑 → pass） | INT-02、INT-03 | 用例；改坏行只覆盖黑名单 |
+| C3 代理语义（透传、query、剥 Host） | INT-04、INT-05、INT-09、INT-15 | 用例；改坏行 3 条；**性质 P-04.1 / P-04.2 / P-09.1 / P-09.2** |
+| C4 重定向（jsDelivr、size limit、Location） | INT-06、INT-07、INT-08 | 用例；改坏行 3 条 |
+| C5 失败兜底 | INT-11、INT-12 | 用例；改坏行 1 条；**性质 P-12.1** |
+| C6 首页与静态 | INT-10 | 用例；无改坏行 |
+| C7 并发与 worker 饱和 | ——（部署层） | 容器验收 + 容量模型 P-DEP.1…3；`tests/integration/test_queue_limit.py` 默认 skip、CI 不跑 |
+| C8 安全（证书、凭据） | INT-16、INT-17 | 证书：用例 + 改坏行；**凭据：日志侧未修、无判据** |
+| C9 性能（占用有上界） | INT-18…INT-22 | INT-22 有用例 + 改坏行；INT-18…21 未修、无判据 |
+
+要守的三条 spec 落在这张表上：
+
+| spec | 落在 | 现在守得住吗 | 缺什么 |
+|---|---|---|---|
+| 1 代理语义与等价性，重写后原样保住 | C3、C4、C5、C6 | 部分：靠 55 条用例 + 10 行改坏；性质只覆盖 C3 与 C5 | 7 条意图无改坏行（INT-01/03/05/09/10/11/13）；没有重写前后的行为基线 |
+| 2 白名单、证书校验、凭据不外泄 | C2、C8 | 白名单与证书守得住；**凭据不外泄守不住** | 白名单的改坏行；日志侧修复（部署侧 nginx `log_format main` 含 `$request`）+ 判据 |
+| 3 10 QPS | C7 | **守不住**：容器验收是 2000 并发 × 8s 上游 ≈ 3.8 QPS | 一条限速 10 QPS 的容器 spec（生产容量约 98 QPS，有余量） |
+
 ---
 
 ## 3. 非目标
@@ -172,13 +223,13 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
 
 | 层 | 产物 | 回答的问题 |
 |---|---|---|
-| 结构核对 | `tests/test_doc_traceability.py`（16 条）、`scripts/intent_matrix.py --check` | 意图、用例、登记表、源码互相对得上吗 |
+| 结构核对 | `tests/test_doc_traceability.py`（14 条）、`scripts/intent_matrix.py --check` | 意图、用例、登记表、源码互相对得上吗 |
 | 改坏验证 | `tests/mutation_registry.py`（10 行）、`scripts/mutation_check.py` | 用例对某个已知改坏敏感吗 |
 | 在线层 | `tests/test_online.py`（3 条） | 真实上游下的行为是否与离线一致 |
 | 语义评审 | `.agents/skills/intent-case-review/` | 句子拆得对不对、取值贴不贴边界 |
 
 实跑（2026-12-14）：`pytest -m 'not integration and not online'` 55 passed、
-元测试 16 passed、`mutation_check` 10 行通过、`intent_matrix --check` 22 条意图 / 29 条用例。
+元测试 14 passed、`mutation_check` 10 行通过、`intent_matrix --check` 22 条意图 / 29 条用例。
 
 缺的一层：**没有任何东西去搜索"人还没想到的违反"，也没有任何东西在代码改动后
 重新检查"性质是否还成立"。** 这是文章第 3 步（运行验证）和"同步回模型"的缺位。
@@ -230,14 +281,15 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
 - **备选**：只留 test + model，删掉 mutation。会丢掉 10 行已有人工反例。
 - **依据是文章，取舍是我的**。
 
-### D4 结论三态：反例 / 界限内通过 / 无结论
+### D4 结论三态：反例 / 界限内通过 / 无结论（已定 2026-12-14）
 
-- **主张**：写回 `formal/specs.md` 对应节；`scripts/formal_check.py` 只对「反例」和「STALE」
-  返回非零，「无结论」不算失败但必须打印。
+- **主张**：`scripts/formal_check.py` 对「反例」「STALE」「无结论」都返回非零（1 / 2 / 3），
+  配置错误返回 4；结论只进 CI 日志与 job summary，**不写回** `formal/specs.md`——
+  本文件只放声明式输入，写回会污染工作区。
 - **依据**：文章第 3 步"记录检查了哪些性质"，以及"一次没有结论的检查，
   可能意味着规约需要写得更精确，或者验证脚本需要修改"。
-- **代价**：多一个人要读的状态；「无结论」容易被无视成通过。
-- **备选**：只留通过/不通过。会制造假绿。
+- **代价**：超时也拦合并，冷启动期要先把界限收紧到跑得完。
+- **备选**：无结论只告警。「无结论」会被无视成通过，等于假绿。
 - **依据是文章**。
 
 ### D5 范围与入选标准：**已签（2026-12-14）**
@@ -245,7 +297,8 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
 - **主张**：入选标准三条 + 第一批性质 = 签下的 **P-透传.1**（透传不变式），
   实现按 D1 拆成 `P-04.1`、`P-04.2`、`P-09.1`、`P-09.2` 四条，见 `formal/specs.md`
   的「签下的一条与实现的对应」。验证工具仍未定，当前实现是有界枚举。
-  签下的表述里 `Location` 按 INT-06 改写，当前实现把它排除在界限外——偏离待确认。
+  签下的表述里 `Location` 按 INT-06 改写；**偏离已定（2026-12-14）**：正式修订签下的表述，
+  `Location` 排除在界限外，由 INT-06 的用例与改坏行覆盖（理由见 `formal/specs.md` 附录）。
 - **入选标准**（maintainer 签）：存在一次执行使该性质为假，且后果属于之一——
   1. 客户端拿到的响应与上游不一致（状态、头、字节），导致调用方误判（对应已发生的 #2478）；
   2. 上游资源（连接、请求）被重复使用或不释放；
@@ -291,13 +344,14 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
   |---|---|
   | 事件 | 改到被模型描述的代码文件（模型头记 blob，变了就是 `STALE`） |
   | 执行者 | CI 的 `formal-check` job，不依赖谁记得 |
-  | 后果 | 反例或 `STALE` 拦合并；无结论黄灯，列出不拦 |
+  | 后果 | 反例、`STALE`、无结论都拦合并（退出 1 / 2 / 3），不放行 |
 
-  同时：`intent_matrix.py --check` 的主语从意图换成性质（"每条性质必须有判据"）；
-  追溯测试扩成五向（意图 → 性质 → 判据 → 模型/用例 → 源码）。
+  追溯改造（`intent_matrix.py --check` 主语换成性质、五向追溯）**移到阶段 3**，不在本 PR 做，
+  见 §8 的阶段划分。
 - **依据**：目标里"自动重跑"的落点就是这三要素；没有门禁，维护没有触发器。
-- **代价**：破坏性变更，必须和第一批性质落在同一个 PR，否则中间态无物可查。
-- **备选**：并行加 `formal-check`，不动旧规则。那是叠加，维护仍然靠人记得。
+- **代价**：分阶段迁移——阶段 0 只落 `formal` job 与 `STALE`，性质级追溯要等阶段 3；
+  中间态靠 `doc/intents.md` 的意图级追溯兜底。
+- **备选**：全部塞进本 PR。改动面过大，评审会失焦（D12 的理由）。
 - **我的判断**。
 
 ### D10 反例必须能在真实实现上复现
@@ -346,20 +400,30 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
 
 ---
 
-## 8. 文件影响
+## 8. 文件影响与阶段
+
+本 PR 签的是**阶段 0**；后续阶段各有退出标准，不在本 PR 里做。
+
+| 阶段 | 内容 | 退出标准 |
+|---|---|---|
+| **0（本 PR）** | `formal/specs.md`（A 5 条 + C 3 条）、`scripts/formal_check.py`（枚举 + 排队算术 + STALE）、`formal` job、`tests/integration/ACCEPTANCE.md`、文档矛盾清理、删除旧场景文档 | 四个门禁全绿；`formal` 的四种结论都能实跑 |
+| 1 | 工具适配与降噪：性质形态 → 验证手段的映射（哪些归性质测试、哪些才建模型）；STALE 从整文件 blob 收窄到符号级；豁免清单 | 每条性质写明用什么手段、为什么；STALE 误报下降 |
+| 2 | 异步重写压测：流式资源释放、不挂死的有状态 / 活性模型；`formal-spec-review`（含空真性检验） | 出现一次「模型红、用例没红」（D12） |
+| 3 | 追溯切换：`intent_matrix.py` 主语换成性质、五向追溯 | 每条性质必须有判据，机器可查 |
 
 | 文件 | 动作 | 本 PR 状态 |
 |---|---|---|
-| `doc/intents.md` | 不改原文与状态枚举（D2、D8） | 未动 |
-| `formal/specs.md` | 性质与模型，四段式（D2、D6）；实际按 **P 编号 + 族**分节，不是 INT 编号 | **已落地 8 条**（A 5 条 + C 3 条） |
-| `scripts/formal_check.py` | 三态输出、STALE 检测（D4、D9）；**模型就在这个脚本里**（枚举 + 排队算术），不在 `formal/<工具相关>` | **已落地** |
-| `.github/workflows/test.yaml` | 新增 formal job（D9） | **已落地** |
-| `formal/<工具相关>` | 外部验证工具（D5，工具待定） | 未做（当前用枚举与算术代替） |
-| `tests/integration/ACCEPTANCE.md` | 部署层集成验收标准（不属于五步工作流） | **已落地**（2000 并发 spec + 配置 + 实测 + 反控） |
-| `Makefile` | 新增 `formal-check`（D9）；本仓库当前没有 Makefile | 未做 |
-| `scripts/intent_matrix.py` | 主语换成性质（D9，随 D1） | 未做 |
-| `tests/test_doc_traceability.py` | 五向追溯（D9） | 未做（已加 CI 接线守卫覆盖 formal 步骤） |
+| `doc/intents.md` | 第 1 步产物；改「要保证」必须同一提交同步登记行 `clause` | 已改（`1740c06`：INT-12、INT-17） |
+| `doc/meta_test.md` | 判据规则（四道关） | 已改（修过期描述、删旧场景引用） |
+| `doc/scenario_model.md`、`doc/test_case_design.md`、`doc/regression_scenarios.md` | 旧 CAP/SC 分层与 REG 表，已被意图 + 性质取代 | **已删**（能力地图并入 §2.7） |
+| `formal/specs.md` | 性质与模型，四段式（D2、D6）；按 **P 编号 + 族**分节 | **已落地 8 条**（A 5 条 + C 3 条） |
+| `scripts/formal_check.py` | 退出码 0 / 1 / 2 / 3 / 4（D4、D9）；模型就在这个脚本里 | **已落地** |
+| `.github/workflows/test.yaml` | `formal` job、`container` job | **已落地** |
+| `tests/test_doc_traceability.py` | 去掉依赖旧场景文档的两条（16 → 14 条） | 已改 |
 | `tests/mutation_registry.py` | 不动（D7） | 未动 |
+| `tests/integration/ACCEPTANCE.md` | 部署层集成验收标准（不属于五步工作流） | **已落地** |
+| `formal/<工具相关>` | 外部验证工具（D5，工具待定） | 未做（当前用枚举与算术代替） |
+| `Makefile` | 统一入口；本仓库当前没有 Makefile | 未做（入口见 §2.6） |
 | `.agents/skills/formal-spec-review/` | 新增（D11） | 未做 |
 
 ---
@@ -379,7 +443,7 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
 | "一次性调查是目标" | 调查是这套能力的第一次运行，是验收手段 |
 | "例子覆盖不了的性质" | 说法拗口，已改为"无法由有限用例确认的性质"；"例子"专指一条用例 |
 | "违反会导致数据错误"（无主语） | 性质不会"违反"；是某次执行使其为假，后果要逐条列出 |
-| "要紧的性质" | 未定义；git-cdn 用三条具体后果，本仓库待人定（D5） |
+| "要紧的性质" | 未定义；git-cdn 用三条具体后果，本仓库已由 D5 签下（2026-12-14） |
 | "这类性质"（无先行词） | 目标节只留两句话，筛选规则移入 D5 |
 
 ---
@@ -389,14 +453,13 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
 0. **性质分类与工具选择的方法：缺口，未解。** 文章只给了指令——"先选出要紧的性质，
    以及能检查这些性质的工具"——没有给方法；本仓库文档里也没有。在找到可靠方法之前，
    不把分类写进流程，也不据此决定建模范围（D5）。
-1. 模型失败时拦合并（红）还是只告警（黄）？维护初期可以黄，但目标里写的是"自动重跑"，
-   不是"自动拦截"。
+1. ~~模型失败时拦合并（红）还是只告警（黄）？~~ **已定（2026-12-14）：立即硬拦截**——
+   反例、STALE、无结论一律拦合并。
 2. **D12 验收**：需要出现至少一次真实的"模型红了、用例没红"；目前只有人为改坏的演示。
 3. 要不要引入 property-based testing：它不是验证，但能把 `test` 判据从样例变成性质测试。
-4. **无结论的处置**：§2.3 把 incomplete 算红（拦合并），D4 说不失败但必须打印——两处不一致，
-   需要人定。当前实现按 D4（退出 0 + 告警）。
-5. **结论是否写回 `formal/specs.md`**：D4 说写回；当前实现只打印不写回
-   （写回会在 CI 里产生工作区改动）。需要人定。
+4. ~~无结论的处置~~ **已定（2026-12-14）：算红**，`formal_check.py` 退出 3。
+5. ~~结论是否写回 `formal/specs.md`~~ **已定（2026-12-14）：不写回**，结论只进 CI 日志与
+   job summary；`formal/specs.md` 只放声明式输入。
 6. **STALE 只覆盖 A1**：C（容量模型）读的 `tests/integration/*.conf` 与
    `scripts/container_check.py` 的常量没有 blob，改了它们 `formal` 不会红。
    要覆盖就得给这几个文件也记 blob（代价：每次调配置都要重记）。需要人定。

@@ -12,13 +12,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 DOC_DIR = REPO / "doc"
 INTENT_DOC = DOC_DIR / "intents.md"
-DESIGN_DOC = DOC_DIR / "test_case_design.md"
-SCENARIO_DOC = DOC_DIR / "scenario_model.md"
 
 INTENT_RE = re.compile(r"^## (INT-\d+)\s", re.MULTILINE)
 TAG_RE = re.compile(r"^# 意图：(\d+)\n((?:@[^\n]*\n)*)def (test_\w+)\(", re.MULTILINE)
-CASE_RE = re.compile(r"(tests/(?:integration/)?test_[a-z0-9_]+\.py)::(test_[a-z0-9_]+)")
-SCENARIO_RE = re.compile(r"^\| (S\d+\.\d+) ", re.MULTILINE)
 FORBIDDEN_IN_TESTS = {"size_limit", "CHUNK_SIZE"}
 HARNESS_FILES = {"test_doc_traceability.py"}
 # 明确不挂意图的用例（必须写理由），键是 文件::用例
@@ -108,22 +104,6 @@ def test_intent_tests_are_not_skipped():
 
 
 # ---------------------------------------------------------------- 用例侧
-
-def test_referenced_cases_exist():
-    missing = []
-    for module_file, func in set(CASE_RE.findall(DESIGN_DOC.read_text(encoding="utf-8"))):
-        path = REPO / module_file
-        if not path.exists() or func not in _defined_tests(path):
-            missing.append(f"{module_file}::{func}")
-    assert not missing, "文档引用了不存在的用例: " + ", ".join(missing)
-
-
-def test_every_scenario_is_in_design_matrix():
-    scenarios = set(SCENARIO_RE.findall(SCENARIO_DOC.read_text(encoding="utf-8")))
-    design = DESIGN_DOC.read_text(encoding="utf-8")
-    missing = sorted(s for s in scenarios if s not in design)
-    assert not missing, f"这些场景没有用例: {missing}"
-
 
 def test_tests_do_not_use_subject_constants():
     offenders = []

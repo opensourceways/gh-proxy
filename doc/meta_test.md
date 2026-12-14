@@ -12,19 +12,20 @@
         └─ 改坏验证（tests/mutation_registry.py，一行 = 意图里的一句）
 ```
 
-旧版的 CAP/SC 分层已不再作为测试主线：`doc/scenario_model.md` 与
-`doc/test_case_design.md` 保留作场景说明，但门禁以意图为准。
+旧版的 CAP/SC 分层（`doc/scenario_model.md`、`doc/test_case_design.md`）与 REG 表已删除，
+能力地图并入 `doc/formal_verification_design.md` §2.7；门禁以意图与性质为准。
+工作流入口、每个门禁的判定与「红了回哪一步」见同一文档的 §2.6。
 
 ## 怎么保证意图和用例对得上
 
 | 关 | 谁在做 | 能抓到什么 | 抓不到什么 |
 |---|---|---|---|
 | ① 标签 | 用例上方 `# 意图：N` | 这条用例**声称**锁哪一句 | 声称得对不对 |
-| ② 结构机检 | `tests/test_doc_traceability.py`（16 条），CI 跑 | 编号、字段、标签、登记表自洽 | 用例是不是真的测到了那句话 |
-| ③ 改坏 | `scripts/mutation_check.py`（6 行），CI 跑 | 改坏后用例确实红；不改坏时必须绿 | 改坏范围是否恰当 |
+| ② 结构机检 | `tests/test_doc_traceability.py`（14 条），CI 跑 | 编号、字段、标签、登记表自洽 | 用例是不是真的测到了那句话 |
+| ③ 改坏 | `scripts/mutation_check.py`（10 行），CI 跑 | 改坏后用例确实红；不改坏时必须绿 | 改坏范围是否恰当 |
 | ④ 语义评审 | 人读代码与意图原文，**不进 CI** | 拆句、边界取值、是否从入口测 | 自动化不了 |
 
-## ② 的 16 条检查
+## ② 的 14 条检查
 
 | 检查 | 抓什么 | 什么情况会红 |
 |---|---|---|
@@ -35,15 +36,13 @@
 | `test_intent_references_exist` | 标签指向真实意图 | 写了 `意图：99` |
 | `test_every_test_file_is_accounted_for` | 每个测试文件要么标意图，要么在豁免表 | 新加 `test_x.py` 没标也没解释 |
 | `test_intent_tests_are_not_skipped` | 标了意图的用例不许 skip/xfail | 用例挂了 `@pytest.mark.skip` |
-| `test_referenced_cases_exist` | 场景矩阵引用的 `文件::函数` 存在 | 用例改名后矩阵留下死行 |
-| `test_every_scenario_is_in_design_matrix` | 场景模型的 S 编号都在矩阵里 | 加了场景没加用例 |
 | `test_tests_do_not_use_subject_constants` | 期望值写字面量，不引用 `size_limit`、`CHUNK_SIZE` | 改默认值测试跟着变，等于没测 |
 | `test_registered_mutations_still_apply` | 登记行的 `find` 在源码里恰好出现一次 | 源码重构后改坏静默失效 |
 | `test_mutation_rows_match_their_intent` | `clause` 是意图原文；用例真实存在 | 抄错一个字、用例被删 |
 | `test_every_intent_explains_why` | 「为什么」要写出不保证的后果（≥15 字，且不含“最佳实践/为了稳定/提升质量”） | 写成口号，读不出风险 |
 | `test_every_test_is_tagged_or_declared_off` | **逐条** `def test_` 要么标意图，要么在 `DECLARED_OFF` 登记理由 | 在已标意图的文件里新增一条没标的用例（只查文件级会漏） |
 | `test_registered_rows_declare_layer_gap` | 登记行要么有 `unit` 用例，要么写 `why_no_unit` | 缺单元层却不说明，误以为入口层已足够 |
-| `test_ci_workflow_runs_the_harness` | workflow 必须跑 `pytest tests`、`mutation_check.py`、`intent_matrix.py --check`，且在 `pull_request` 上触发 | 删掉某个 CI 步骤后测试仍绿，门禁静默失效 |
+| `test_ci_workflow_runs_the_harness` | workflow 必须跑 `pytest tests`、`mutation_check.py`、`intent_matrix.py --check`、`tests/test_online.py`、`formal_check.py`、`container_check.py`，且在 `pull_request` 上触发 | 删掉某个 CI 步骤后测试仍绿，门禁静默失效 |
 
 ## 入口层：全部走自起服务
 
@@ -97,10 +96,14 @@ python scripts/mutation_check.py --only INT-04
 
 ## CI 里跑什么
 
-`.github/workflows/test.yaml`：`pytest tests -q -m "not integration"` 与
-`python scripts/mutation_check.py`、`python scripts/intent_matrix.py --check`，
-任何一步红都算红。
+`.github/workflows/test.yaml` 四个 job，任何一步红都算红：
 
-本仓库只测代码：Flask test client 发起请求、上游由 `FakeUpstreamResponse` 替换，
-不联网、不起 nginx/uWSGI。需要真实部署才能观察的行为（响应头缓冲、listen 队列、
-临时文件阈值）属**部署侧**，不在本仓库门禁内，也不要在这里引用。
+| job | 命令 |
+|---|---|
+| `pytest` | `pytest tests -q -m 'not integration and not online'`、`python scripts/mutation_check.py`、`python scripts/intent_matrix.py --check` |
+| `formal` | `python scripts/formal_check.py`（退出码 0 / 1 / 2 / 3 / 4，见设计 §2.6） |
+| `container` | `docker build` + `python scripts/container_check.py --image gh-proxy:ci` |
+| `online` | `pytest tests/test_online.py -q`（只在 PR 与手动触发时跑） |
+
+入口层用例走 `tests/conftest.py` 的自起服务（真实 socket），上游由假响应替换，不联网；
+`container` job 另外起真实 nginx + uWSGI，验证部署侧行为。

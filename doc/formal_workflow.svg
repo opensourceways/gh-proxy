@@ -47,7 +47,7 @@
   <text x="1007" y="186" font-size="13" font-weight="bold" fill="#111111">4 Generate Test</text>
   <text x="1007" y="204" font-size="13" font-weight="bold" fill="#111111">Cases</text>
   <text x="1007" y="228" font-size="11" fill="#555555">from counterexamples</text>
-  <text x="1007" y="246" font-size="11" fill="#555555">人确认能复现</text>
+  <text x="1007" y="246" font-size="11" fill="#555555">人确认怎么处置</text>
 
   <rect x="1234" y="160" width="216" height="100" rx="8" fill="#ffffff" stroke="#333333" stroke-width="1.4"/>
   <text x="1248" y="186" font-size="13" font-weight="bold" fill="#111111">5 Fix Bugs</text>
