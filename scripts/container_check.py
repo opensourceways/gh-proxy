@@ -46,7 +46,7 @@ PROD_ENV = {
 CPU_LIMIT = "2"      # 与生产 Pod 的 CPU limit 一致
 TOLERANCE = 0.15     # 实测排空时间与模型预测的允许偏差
 BURST = 2000
-ORIGIN_DELAY = 8     # 假上游每个请求耗时（秒）；N=2000/W=32 下上界是 600/63≈9.5s，见 formal/specs.md
+ORIGIN_DELAY = 8     # 假上游每个请求耗时（秒）；N=2000/W=32 下上界是 600/63≈9.5s，见 doc/specs.md
 NO_ERROR_WINDOW = 300
 CONSUME_WINDOW = 600
 CLIENT_TIMEOUT = 660  # 比 10 分钟窗口略长：超时即视为没消化完

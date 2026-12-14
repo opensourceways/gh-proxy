@@ -1,6 +1,7 @@
-# 规约（formal/specs.md）
+# 规约（doc/specs.md）
 
-本文件只放**形式化性质与它的模型**，由 `formal` job（`scripts/formal_check.py`）验证，秒级。
+本文件只放**形式化性质**（声明式输入）；模型代码在 `formal/`，由 `formal` job
+（`scripts/formal_check.py`）验证，秒级。
 部署层的集成验收标准不在这里，见 `tests/integration/ACCEPTANCE.md`。
 
 | 部分 | 内容 | 跑在哪 | 多久 |
@@ -12,7 +13,7 @@
 各节里的「实测」是**证据**，配置一变就得重跑。
 
 `scripts/formal_check.py` 读本文件的 `被建模文件` 与 `blob` 两行做 STALE 比对，
-核对本文件的性质编号与脚本实现的编号一致（顺序也要一致），然后按各族的界限枚举；
+核对本文件的性质编号与 `formal/spec.py` 实现的编号一致（顺序也要一致），然后按各族的界限枚举；
 结论由脚本打印进 CI 日志与 job summary，**不写回本文件**（设计 D4 已定：本文件只放声明式输入）。
 
 **已知缺口**：STALE 只覆盖 A1 的被建模文件 `app/main.py`；C 读的 fixture 与
@@ -30,7 +31,7 @@ A 族看的是 `app/main.py` 这一层：给定输入，客户端拿到什么。
 
 ### 共用设定
 
-- 模型：`scripts/formal_check.py` 第一阶段
+- 模型：`formal/passthrough.py`
 - 被建模文件：`app/main.py`
 - blob：`2b269845539a7e9e30fe10c87fe26c31d50c753e`
 - 界限：上游状态码 ∈ {200, 206, 301, 302, 401, 403, 404, 500, 502}（9 种）
@@ -45,7 +46,7 @@ A 族看的是 `app/main.py` 这一层：给定输入，客户端拿到什么。
     避免 `requests` 默认头不确定；不发送 hop-by-hop 头（如 `Connection`），WSGI 服务器会剥掉；
   - 不建模：无 `Content-Length`（chunked）响应、并发、超时、真实上游；
   - **上游不可达时本族不适用**：没有上游响应就无从透传，这条路径由 A2 看护；
-  - 部署层（nginx/uWSGI）的队列与缓冲不在本族，由 B 看护。
+  - 部署层（nginx/uWSGI）的队列与缓冲不在本族，由 C 与 `tests/integration/ACCEPTANCE.md` 看护。
 - 时限：单次枚举 120 秒（`--deadline` 可改）。
 
 ## P-04.1 出站请求头等于客户端请求头去掉 `Host`
@@ -134,13 +135,13 @@ A1 共用界限（2880 组合，覆盖 64 种头子集）。
 「连接满 / 连不上」在应用层的形态是**没有上游响应**。这一族专门看护这条路径——
 否则"连不上"会被实现成某种假透传。
 
-- 模型：`scripts/formal_check.py` 第二阶段（异常用真实 `requests` 打本地不可达 / 静默端点取得，
+- 模型：`formal/unreachable.py`（异常用真实 `requests` 打本地不可达 / 静默端点取得，
   类型与文本都不造假）
 - 界限：失败形态 ∈ {`ConnectionError`（连接被拒）, `ReadTimeout`（上游静默）}
   × 请求路径 ∈ {archive, raw, info/refs}（3）× query 是否带 token ∈ {否, 是}（2）
   = **12 组合**
 - 假设：上游调用抛异常即没有上游响应；`requests` 默认 `max_retries=0`，不重试；
-  不建模：部分响应后中断、客户端断开、部署层 listen 队列（见 B）。
+  不建模：部分响应后中断、客户端断开、部署层 listen 队列（见 C）。
 
 ## P-12.1 上游不可达时不产生假透传，且不回显客户端凭据
 
@@ -174,7 +175,7 @@ A2 界限（12 组合）。
 容器测试（`tests/integration/ACCEPTANCE.md`）验的是**一点**（T=8s、somaxconn=4096）。这一族把那份 spec 变成
 **配置上的可判定断言**，并枚举上游耗时给出容量边界——毫秒级，不需要 9 分钟的容器跑。
 
-- 模型：`scripts/formal_check.py` 第三阶段（排队算术，不是仿真）
+- 模型：`formal/capacity.py`（排队算术，不是仿真）
 - 参数来源（不写死）：`scripts/container_check.py` 的 `PROD_ENV` / `BURST` / `ORIGIN_DELAY` /
   `CONSUME_WINDOW`，`tests/integration/nginx.prod.conf` 的 `uwsgi_read_timeout`，
   `net.core.somaxconn`（读 `/proc/sys/net/core/somaxconn`，可用环境变量 `SOMAXCONN` 覆盖，
@@ -282,10 +283,10 @@ maintainer 签下的是**一条**性质，编号 **P-透传.1**，表述原文�
 |---|---|---|
 | 客户端收到的状态码…和上游一致 | `P-04.2` | INT-04 |
 | …与 body 字节和上游一致 | `P-09.1` | INT-09 |
-| 响应头包含上游全部头（Location 按 INT-06 改写） | `P-09.2` | INT-09 |
+| 响应头包含上游全部头（`Location` 除外） | `P-09.2` | INT-09 |
 | 出站请求头等于客户端请求头去掉 Host | `P-04.1` | INT-04 |
 
-**一处偏离签下的表述，待确认**：`Location` 目前**不在界限内**（由 INT-06 的用例与改坏行覆盖），
-而签下的表述写的是"Location 按 INT-06 改写"。把它放回界限需要建模第二种情况——上游 `Location`
-不属于 GitHub 时 `proxy()` 会跟随一次，响应来自第二个上游，此时 `P-04.2` / `P-09.1` 里的"上游"
-变成第二跳。这是范围变更，不该由实现单方面决定。
+**已定（2026-12-14）：正式修订签下的表述**——`Location` **不在界限内**，由 INT-06 的用例与改坏行
+覆盖；签下的表述相应改为「响应头包含上游全部头（`Location` 除外）」。理由：把 `Location` 放回
+界限要建模第二种情况——上游 `Location` 不属于 GitHub 时 `proxy()` 会跟随一次，响应来自第二个上游，
+此时 `P-04.2` / `P-09.1` 里的"上游"变成第二跳；那是另一条性质，不在 D5 签下的范围内。

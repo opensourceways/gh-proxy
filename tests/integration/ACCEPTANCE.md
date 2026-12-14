@@ -2,7 +2,7 @@
 
 这份是**集成测试的验收标准**，不是形式化性质：它由 `container` job
 （`docker build` 本仓库镜像 + `scripts/container_check.py`）验证，跑一次约 9 分钟。
-形式化性质与容量模型在 `formal/specs.md`。
+形式化性质与容量模型在 `doc/specs.md`。
 
 Flask 层观察不到 nginx + uWSGI，这一层由容器级集成测试看护：
 `.github/workflows/test.yaml` 的 `container` job（`docker build` 本仓库镜像 +

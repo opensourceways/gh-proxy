@@ -40,7 +40,7 @@
 
 | 步 | 谁做 | 产物 | 本仓库对应 |
 |---|---|---|---|
-| 1 Generate Specifications | agent 起草，人给目标 | 性质 + 条件 + 假设 | `doc/intents.md`（意图）+ `formal/specs.md`（性质，D2） |
+| 1 Generate Specifications | agent 起草，人给目标 | 性质 + 条件 + 假设 | `doc/intents.md`（意图）+ `doc/specs.md`（性质，D2） |
 | 2 Build Models | agent | 模型 + 界限 | `scripts/formal_check.py`（有界枚举；验证工具仍未定） |
 | 3 Run Formal Verification | CI（本仓库）；文章里是 agent | 反例 / 界限内通过 / 未完成 | `formal-check`（D9） |
 | 4 Generate Test Cases | agent 起草并跑复现（机械动作）；人确认怎么处置 | e2e 用例 | `tests/`（D10） |
@@ -148,14 +148,14 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 
 改代码时的顺序（现有门禁只能抓「对不上」，抓不到「漏了」）：
 
-1. 改 `app/main.py` → `formal` 因 blob 变化报 stale（退出 2）；复审性质后更新 `formal/specs.md` 的 blob 行；
+1. 改 `app/main.py` → `formal` 因 blob 变化报 stale（退出 2）；复审性质后更新 `doc/specs.md` 的 blob 行；
 2. 改 `doc/intents.md` 的「要保证」原文 → 同一提交里同步 `tests/mutation_registry.py` 的 `clause`，否则 `test_mutation_rows_match_their_intent` 红；
 3. 新增行为 → 先在 `doc/intents.md` 加意图，再写用例标 `# 意图：N`。
 
 ### 2.7 能力地图与判据现状
 
 旧 `doc/scenario_model.md` 的 C1–C9 能力地图并入此处；场景级 S 编号与旧用例矩阵已删，
-追溯改由意图（`doc/intents.md`）与性质（`formal/specs.md`）承担。
+追溯改由意图（`doc/intents.md`）与性质（`doc/specs.md`）承担。
 
 | 能力 | 意图 | 现有判据 |
 |---|---|---|
@@ -210,7 +210,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
   | 环节 | oracle | 说明 |
   |---|---|---|
   | 一条用例 | 有 | 期望结果就是 oracle，例如 `tests/test_proxy.py::test_proxy_redirects_when_content_length_exceeds_limit` 断言 302 与 `Location` |
-  | 一个模型 | 有 | 规约（`formal/specs.md` 的性质）就是它的 oracle；规约写错，验证器证明的是错的东西 |
+  | 一个模型 | 有 | 规约（`doc/specs.md` 的性质）就是它的 oracle；规约写错，验证器证明的是错的东西 |
   | 选哪些性质值得建模 | **无** | 没有机器能回答"「并发上限」与「连接复用」哪个更值得"或"这种违反后果能否接受"；只能人当 oracle（2.5、D5） |
 
   推论：选性质这一步没有可计算的期望答案，因此不能由 agent 起草了事（D5）。
@@ -260,11 +260,14 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 - **备选**：一条意图一个模型。模型会含糊到写不出不变式。
 - **我的判断**（文章只说"写下性质"，没规定粒度）。
 
-### D2 性质放哪：新增 `formal/specs.md`，用 INT 编号做外键
+### D2 性质放哪：新增 `doc/specs.md`，用 INT 编号做外键
 
-- **主张**：`doc/intents.md` 一个字不改；性质、条件、界限、结论写在 `formal/specs.md`。
-- **依据**：登记表的 `clause` 必须原样引用「要保证」原文且机检子串
-  （`test_mutation_rows_match_their_intent`）；改措辞会一次打断全部登记行。
+- **主张**：性质、条件、界限、结论写在 `doc/specs.md`，用 `意图：INT-xx` 回指；
+  `doc/intents.md` **可以改**——改「要保证」原文时必须在同一提交里同步
+  `tests/mutation_registry.py` 的 `clause`，否则机检红。性质不写进 `doc/intents.md`。
+- **依据**：登记行的 `clause` 必须原样引用「要保证」原文且机检子串
+  （`test_mutation_rows_match_their_intent`）；原文与登记行同步改就不打断机检
+  （`1740c06` 就是这么做的）。
 - **代价**：两份文档，存在漂移；需要一条机检保证外键有效。
 - **备选**：写进 `doc/intents.md`。单一真源，但原文会动、机检全断、人维护范围扩大。
 - **我的判断**（风险取舍）。
@@ -284,7 +287,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 ### D4 结论三态：反例 / 界限内通过 / 无结论（已定 2026-12-14）
 
 - **主张**：`scripts/formal_check.py` 对「反例」「STALE」「无结论」都返回非零（1 / 2 / 3），
-  配置错误返回 4；结论只进 CI 日志与 job summary，**不写回** `formal/specs.md`——
+  配置错误返回 4；结论只进 CI 日志与 job summary，**不写回** `doc/specs.md`——
   本文件只放声明式输入，写回会污染工作区。
 - **依据**：文章第 3 步"记录检查了哪些性质"，以及"一次没有结论的检查，
   可能意味着规约需要写得更精确，或者验证脚本需要修改"。
@@ -295,10 +298,10 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 ### D5 范围与入选标准：**已签（2026-12-14）**
 
 - **主张**：入选标准三条 + 第一批性质 = 签下的 **P-透传.1**（透传不变式），
-  实现按 D1 拆成 `P-04.1`、`P-04.2`、`P-09.1`、`P-09.2` 四条，见 `formal/specs.md`
+  实现按 D1 拆成 `P-04.1`、`P-04.2`、`P-09.1`、`P-09.2` 四条，见 `doc/specs.md`
   的「签下的一条与实现的对应」。验证工具仍未定，当前实现是有界枚举。
   签下的表述里 `Location` 按 INT-06 改写；**偏离已定（2026-12-14）**：正式修订签下的表述，
-  `Location` 排除在界限外，由 INT-06 的用例与改坏行覆盖（理由见 `formal/specs.md` 附录）。
+  `Location` 排除在界限外，由 INT-06 的用例与改坏行覆盖（理由见 `doc/specs.md` 附录）。
 - **入选标准**（maintainer 签）：存在一次执行使该性质为假，且后果属于之一——
   1. 客户端拿到的响应与上游不一致（状态、头、字节），导致调用方误判（对应已发生的 #2478）；
   2. 上游资源（连接、请求）被重复使用或不释放；
@@ -311,7 +314,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 
 ### D6 假设与界限是结论的一部分
 
-- **主张**：`formal/specs.md` 每节固定四段：条件 / 假设 / 界限 / 结论（三态 + 模型文件 + blob）。
+- **主张**：`doc/specs.md` 每节固定四段：条件 / 假设 / 界限 / 结论（三态 + 模型文件 + blob）。
 - **依据**：文章第 2 步要求记下假设和探索界限；第 3 步后说明"有界模型的结果只覆盖
   界限以内的执行"。
 - **代价**：写四段比写一句结论慢得多。
@@ -406,7 +409,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 
 | 阶段 | 内容 | 退出标准 |
 |---|---|---|
-| **0（本 PR）** | `formal/specs.md`（A 5 条 + C 3 条）、`scripts/formal_check.py`（枚举 + 排队算术 + STALE）、`formal` job、`tests/integration/ACCEPTANCE.md`、文档矛盾清理、删除旧场景文档 | 四个门禁全绿；`formal` 的四种结论都能实跑 |
+| **0（本 PR）** | `doc/specs.md`（A 5 条 + C 3 条）、`scripts/formal_check.py`（枚举 + 排队算术 + STALE）、`formal` job、`tests/integration/ACCEPTANCE.md`、文档矛盾清理、删除旧场景文档 | 四个门禁全绿；`formal` 的四种结论都能实跑 |
 | 1 | 工具适配与降噪：性质形态 → 验证手段的映射（哪些归性质测试、哪些才建模型）；STALE 从整文件 blob 收窄到符号级；豁免清单 | 每条性质写明用什么手段、为什么；STALE 误报下降 |
 | 2 | 异步重写压测：流式资源释放、不挂死的有状态 / 活性模型；`formal-spec-review`（含空真性检验） | 出现一次「模型红、用例没红」（D12） |
 | 3 | 追溯切换：`intent_matrix.py` 主语换成性质、五向追溯 | 每条性质必须有判据，机器可查 |
@@ -416,8 +419,9 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 | `doc/intents.md` | 第 1 步产物；改「要保证」必须同一提交同步登记行 `clause` | 已改（`1740c06`：INT-12、INT-17） |
 | `doc/meta_test.md` | 判据规则（四道关） | 已改（修过期描述、删旧场景引用） |
 | `doc/scenario_model.md`、`doc/test_case_design.md`、`doc/regression_scenarios.md` | 旧 CAP/SC 分层与 REG 表，已被意图 + 性质取代 | **已删**（能力地图并入 §2.7） |
-| `formal/specs.md` | 性质与模型，四段式（D2、D6）；按 **P 编号 + 族**分节 | **已落地 8 条**（A 5 条 + C 3 条） |
-| `scripts/formal_check.py` | 退出码 0 / 1 / 2 / 3 / 4（D4、D9）；模型就在这个脚本里 | **已落地** |
+| `doc/specs.md` | 性质（声明式输入），四段式（D2、D6）；按 **P 编号 + 族**分节 | **已落地 8 条**（A 5 条 + C 3 条） |
+| `formal/` | 模型代码：`passthrough.py`（A1）、`unreachable.py`（A2）、`capacity.py`（C）、`spec.py`（读规约 + STALE）、`runtime.py`（起服务与记账） | **已落地** |
+| `scripts/formal_check.py` | 入口（CLI）：读规约 → STALE → 跑三个模型 → 退出码 0 / 1 / 2 / 3 / 4（D4、D9） | **已落地** |
 | `.github/workflows/test.yaml` | `formal` job、`container` job | **已落地** |
 | `tests/test_doc_traceability.py` | 去掉依赖旧场景文档的两条（16 → 14 条） | 已改 |
 | `tests/mutation_registry.py` | 不动（D7） | 未动 |
@@ -458,8 +462,8 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 2. **D12 验收**：需要出现至少一次真实的"模型红了、用例没红"；目前只有人为改坏的演示。
 3. 要不要引入 property-based testing：它不是验证，但能把 `test` 判据从样例变成性质测试。
 4. ~~无结论的处置~~ **已定（2026-12-14）：算红**，`formal_check.py` 退出 3。
-5. ~~结论是否写回 `formal/specs.md`~~ **已定（2026-12-14）：不写回**，结论只进 CI 日志与
-   job summary；`formal/specs.md` 只放声明式输入。
+5. ~~结论是否写回 `doc/specs.md`~~ **已定（2026-12-14）：不写回**，结论只进 CI 日志与
+   job summary；`doc/specs.md` 只放声明式输入。
 6. **STALE 只覆盖 A1**：C（容量模型）读的 `tests/integration/*.conf` 与
    `scripts/container_check.py` 的常量没有 blob，改了它们 `formal` 不会红。
    要覆盖就得给这几个文件也记 blob（代价：每次调配置都要重记）。需要人定。
