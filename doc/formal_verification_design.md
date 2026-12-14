@@ -14,10 +14,8 @@
 下文标「文章」的地方，引文见
 [reference/formal-verification-getting-started.md](./reference/formal-verification-getting-started.md)。
 
-**本 PR 的范围**：搬设计 + 一个让循环跑起来的最小样例。样例是
-`formal/specs.md` 的一条性质 P-08.1、`scripts/formal_check.py`、CI 的 `formal` job，
-四态（界限内通过 / violation / stale / 无结论）都能实跑。它**不是** D12 的"第一个 PR"，
-也不算 D5 的第一批性质——入选标准、第一批性质与工具仍未定。`app/` 不动。
+**本 PR 只搬设计，不实现门禁**：`formal/`、`scripts/formal_check.py`、Makefile target、
+CI job 都不在本 PR 内，`app/` 不动。
 
 ---
 
@@ -247,8 +245,6 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
   hooks 双跑），本仓库没有对应事实，不能平移。可用的现成素材是 22 条意图的「为什么」栏
   ——`test_every_intent_explains_why` 已要求它写出不保证的后果。
 - **代价**：第一个 PR 无法开工，直到有人签下入选标准与第一批性质。
-- **与最小样例的关系**：本 PR 的 P-08.1 只为证明循环能跑通四态，不受本条约束，
-  也不构成"第一批性质"；样例用的是有界枚举，不是选定的验证工具。
 - **备选**：由 agent 起草一批候选性质。不采纳：选性质是人的职责（2.5），且这一步无 oracle（§4）——没有可计算的期望答案可供比对。
 - **我的判断**。
 
@@ -344,18 +340,20 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
 
 ## 8. 文件影响
 
-| 文件 | 动作 | 本 PR 状态 |
-|---|---|---|
-| `doc/intents.md` | 不改原文与状态枚举（D2、D8） | 未动 |
-| `formal/specs.md` | 按 INT 编号分节，四段式（D2、D6） | **已落地 1 条**（P-08.1，最小样例） |
-| `scripts/formal_check.py` | 三态输出、STALE 检测（D4、D9） | **已落地**（枚举实现，无外部工具） |
-| `.github/workflows/test.yaml` | 新增 formal job（D9） | **已落地** |
-| `formal/<工具相关>` | 第一批模型（D5，工具待定） | 未做 |
-| `Makefile` | 新增 `formal-check`（D9）；本仓库当前没有 Makefile | 未做 |
-| `scripts/intent_matrix.py` | 主语换成性质（D9，随 D1） | 未做 |
-| `tests/test_doc_traceability.py` | 五向追溯（D9） | 未做（已加 CI 接线守卫覆盖 formal 步骤） |
-| `tests/mutation_registry.py` | 不动（D7） | 未动 |
-| `.agents/skills/formal-spec-review/` | 新增（D11） | 未做 |
+本 PR 不实现下表任何一项；这是第一个 PR 的范围。
+
+| 文件 | 动作 |
+|---|---|
+| `doc/intents.md` | 不改原文与状态枚举（D2、D8） |
+| `formal/specs.md` | 新增：按 INT 编号分节，四段式（D2、D6） |
+| `formal/<工具相关>` | 新增：第一批 1 个模型（D5，工具待定） |
+| `scripts/formal_check.py` | 新增：三态输出、STALE 检测、运行时缺失标 SKIPPED（D4、D9） |
+| `Makefile` | 新增 `formal-check`（D9）；本仓库当前没有 Makefile |
+| `.github/workflows/test.yaml` | 新增 formal-check job（D9） |
+| `scripts/intent_matrix.py` | 主语换成性质（D9，随 D1） |
+| `tests/test_doc_traceability.py` | 五向追溯（D9） |
+| `tests/mutation_registry.py` | 不动（D7） |
+| `.agents/skills/formal-spec-review/` | 新增（D11） |
 
 ---
 
@@ -388,7 +386,3 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
    不是"自动拦截"。
 2. 入选标准与第一批性质（D5）。
 3. 要不要引入 property-based testing：它不是验证，但能把 `test` 判据从样例变成性质测试。
-4. **无结论的处置**：§2.3 把 incomplete 算红（拦合并），D4 说不失败但必须打印——
-   两处不一致。最小样例按 D4 实现（退出 0 + 告警），需要人定。
-5. **结论是否写回 `formal/specs.md`**：D4 说写回；最小样例只打印不写回
-   （写回会在 CI 里产生工作区改动）。需要人定。
