@@ -1,0 +1,245 @@
+# -*- coding: utf-8 -*-
+"""形式化检查（第一批性质）：透传不变式 4 条 + 有界枚举 + 三态结论 + STALE 检测。
+
+    python scripts/formal_check.py                  # 跑全部 4 条
+    python scripts/formal_check.py --deadline 30    # 改单次枚举时限
+
+三态与退出码（设计 D4）：
+
+| 结论 | 退出码 |
+|---|---|
+| violation（找到反例） | 1 |
+| stale（模型与代码不同步） | 2 |
+| 界限内通过 | 0 |
+| 无结论（超时没跑完） | 0，但打印告警 |
+| config-error（规约与脚本不一致） | 3 |
+
+规约在 `formal/specs.md`：读 `被建模文件` / `blob` 做 STALE 比对，核对性质编号
+与本脚本实现的编号一致，然后按共用界限枚举 2880 个组合。
+
+两个实现要点：
+
+1. `app/main.py` 在 import 阶段会 `requests.get` 拉首页与 favicon，这里与
+   `tests/conftest.py` 一样先桩掉再导入。
+2. 上游替身要打在 `ghproxy.requests.request` 上，而 `ghproxy.requests` 与
+   `requests` 是同一个模块对象——补丁会波及本脚本自己发往本地服务的请求。
+   因此先保存 `_original_request`，出站请求只用它。
+"""
+
+# Standard Library
+import argparse
+import itertools
+import logging
+import re
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+# Third Party Libraries
+import requests
+from werkzeug.serving import make_server
+
+REPO = Path(__file__).resolve().parents[1]
+SPECS = REPO / "formal" / "specs.md"
+
+# ---- 共用界限（与 formal/specs.md 的「共用设定」一致） ----
+STATUSES = (200, 206, 301, 302, 401, 403, 404, 500, 502)
+OPTIONAL_HEADERS = {
+    "Content-Type": "text/plain; charset=utf-8",
+    "Set-Cookie": "big=" + "x" * 4000,
+    "X-From": "upstream",
+    "ETag": '"abc123"',
+    "Cache-Control": "no-cache",
+    "WWW-Authenticate": 'Basic realm="GitHub"',
+}
+BODIES = (0, 1, 8, 4096, 65536)
+CLIENT_HEADERS = {
+    "X-Client-Probe": "formal-check",
+    "Accept": "*/*",
+    "User-Agent": "formal-check/1",
+    "Accept-Encoding": "identity",
+}
+PATH = "/github.com/octocat/Hello-World/archive/master.zip"
+
+PROPERTIES = ("P-04.1", "P-04.2", "P-09.1", "P-09.2")
+
+
+class _ImportTimeResponse:
+    """只用于 import 阶段的占位响应，不参与任何断言。"""
+
+    text = "<html><body>gh-proxy index</body></html>"
+    content = b"\x00\x01favicon"
+
+
+class _FakeUpstream:
+    """上游替身：状态、头、body 全部由调用方给，body 长度与 Content-Length 一致。"""
+
+    def __init__(self, status, headers, body):
+        self._content = body
+        self._content_consumed = True
+        self.status_code = status
+        self.headers = requests.structures.CaseInsensitiveDict(headers)
+        self.raw = None
+
+
+def _read_spec():
+    text = SPECS.read_text(encoding="utf-8")
+    modeled = re.search(r"^- 被建模文件：`([^`]+)`", text, re.MULTILINE)
+    blob = re.search(r"^- blob：`([0-9a-f]{40})`", text, re.MULTILINE)
+    declared = tuple(re.findall(r"^## (P-\d+\.\d+)\s", text, re.MULTILINE))
+    if not modeled or not blob:
+        print("FORMAL_RESULT: config-error（formal/specs.md 缺 被建模文件 或 blob 行）")
+        raise SystemExit(3)
+    if declared != PROPERTIES:
+        print(f"FORMAL_RESULT: config-error（规约声明 {declared}，脚本实现 {PROPERTIES}）")
+        raise SystemExit(3)
+    return modeled.group(1), blob.group(1)
+
+
+def _current_blob(path):
+    out = subprocess.run(
+        ["git", "hash-object", str(REPO / path)],
+        capture_output=True, text=True, check=True,
+    )
+    return out.stdout.strip()
+
+
+def _load_app():
+    original_get = requests.get
+    requests.get = lambda *args, **kwargs: _ImportTimeResponse()
+    sys.path.insert(0, str(REPO))
+    try:
+        from app import main as ghproxy
+    finally:
+        requests.get = original_get
+    return ghproxy
+
+
+def _combos():
+    names = list(OPTIONAL_HEADERS)
+    for status in STATUSES:
+        for mask in range(1 << len(names)):
+            headers = {name: OPTIONAL_HEADERS[name]
+                       for index, name in enumerate(names) if mask >> index & 1}
+            for size in BODIES:
+                headers["Content-Length"] = str(size)
+                yield status, dict(headers), b"x" * size
+
+
+def _short(value, limit=40):
+    """反例里的头值可能很长（Set-Cookie 4000 字符），只打印前若干字符。"""
+    text = repr(value)
+    return text if len(text) <= limit else f"{text[:limit]}…（共 {len(text)} 字符）"
+
+
+def _describe(status, headers, body):
+    picked = sorted(k for k in headers if k != "Content-Length")
+    return f"status={status} headers={picked} body={len(body)}B"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--deadline", type=float, default=120.0,
+                        help="单次枚举时限（秒），超时判「无结论」")
+    args = parser.parse_args()
+
+    modeled, recorded = _read_spec()
+    current = _current_blob(modeled)
+    if current != recorded:
+        print(f"FORMAL_RESULT: stale（{modeled} 的 blob 变了："
+              f"规约记 {recorded[:12]}，当前 {current[:12]}）")
+        print("模型没跟上代码：复审这 4 条性质后更新 formal/specs.md 的 blob 行。")
+        return 2
+
+    original_request = requests.request
+    ghproxy = _load_app()
+    ghproxy.white_list, ghproxy.black_list, ghproxy.pass_list = [], [], []
+    ghproxy.jsdelivr = 0
+
+    queue, calls = [], []
+
+    def fake_upstream(method=None, url=None, **kwargs):
+        calls.append({"headers": kwargs.get("headers") or {}})
+        return queue.pop(0)
+
+    logging.getLogger("werkzeug").setLevel(logging.ERROR)
+    requests.request = fake_upstream
+    server = make_server("127.0.0.1", 0, ghproxy.app)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+
+    first = {}
+    counts = {name: 0 for name in PROPERTIES}
+    total = 0
+    started = time.monotonic()
+    incomplete = False
+    try:
+        for status, headers, body in _combos():
+            if time.monotonic() - started > args.deadline:
+                incomplete = True
+                break
+            total += 1
+            queue.append(_FakeUpstream(status, headers, body))
+            resp = original_request("GET", base + PATH, headers=CLIENT_HEADERS,
+                                    allow_redirects=False, timeout=10)
+            sent = {k.lower(): v for k, v in (calls[-1]["headers"] or {}).items()}
+            combo = _describe(status, headers, body)
+
+            # P-04.1 出站请求头 = 客户端请求头 − Host
+            problems = []
+            if "host" in sent:
+                problems.append("出站头里带了 Host")
+            for name, value in CLIENT_HEADERS.items():
+                if sent.get(name.lower()) != value:
+                    problems.append(f"出站头缺 {name}（客户端发 {_short(value)}，"
+                                    f"出站 {_short(sent.get(name.lower()))}）")
+            if problems:
+                counts["P-04.1"] += 1
+                first.setdefault("P-04.1", f"{combo} → " + "；".join(problems))
+
+            # P-04.2 状态码透传
+            if resp.status_code != status:
+                counts["P-04.2"] += 1
+                first.setdefault("P-04.2", f"{combo} → 客户端拿到 {resp.status_code}")
+
+            # P-09.1 body 字节透传
+            if resp.content != body:
+                counts["P-09.1"] += 1
+                first.setdefault("P-09.1",
+                                 f"{combo} → 客户端拿到 {len(resp.content)}B，前 16 字节 {resp.content[:16]!r}")
+
+            # P-09.2 响应头 ⊇ 上游头
+            missing = [f"{name}（上游 {_short(value)}，客户端 {_short(resp.headers.get(name))}）"
+                       for name, value in headers.items() if resp.headers.get(name) != value]
+            if missing:
+                counts["P-09.2"] += 1
+                first.setdefault("P-09.2", f"{combo} → " + "；".join(missing))
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        requests.request = original_request
+
+    elapsed = time.monotonic() - started
+    for name in PROPERTIES:
+        mark = "OK" if not counts[name] else f"违反 {counts[name]} 次"
+        print(f"  {name}  {mark}")
+
+    if any(counts.values()):
+        print("FORMAL_RESULT: violation")
+        for name in PROPERTIES:
+            if counts[name]:
+                print(f"  {name} 首个反例：{first[name]}")
+        return 1
+    if incomplete:
+        print(f"FORMAL_RESULT: incomplete（跑完 {total} 个组合后超时）")
+        print("⚠️ 无结论 ≠ 通过：设计 §2.3 把它算红，D4 说不失败——处置待人定（§10）。")
+        return 0
+    print(f"FORMAL_RESULT: bounded-pass（{total} 个组合全部满足，{elapsed:.2f}s）")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

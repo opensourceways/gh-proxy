@@ -14,8 +14,10 @@
 下文标「文章」的地方，引文见
 [reference/formal-verification-getting-started.md](./reference/formal-verification-getting-started.md)。
 
-**本 PR 只搬设计，不实现门禁**：`formal/`、`scripts/formal_check.py`、Makefile target、
-CI job 都不在本 PR 内，`app/` 不动。
+**本 PR 的范围**：搬设计 + 第一批性质（透传不变式 4 条）+ `scripts/formal_check.py`
++ CI 的 `formal` job，四态（界限内通过 / violation / stale / 无结论）都能实跑。
+入选标准与第一批性质由 maintainer 于 2026-12-14 签下（D5）；验证工具仍未定，
+当前实现是有界枚举。D12 的验收（出现过一次"模型红了、用例没红"）尚未发生。`app/` 不动。
 
 ---
 
@@ -238,15 +240,19 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
 - **备选**：只留通过/不通过。会制造假绿。
 - **依据是文章**。
 
-### D5 范围与入选标准：**待人定**
+### D5 范围与入选标准：**已签（2026-12-14）**
 
-- **主张**：本设计不选性质、不选工具。
-- **依据**：git-cdn 的入选标准是 git 协议的三条后果（错误的 git 对象、协程永久等待、
-  hooks 双跑），本仓库没有对应事实，不能平移。可用的现成素材是 22 条意图的「为什么」栏
-  ——`test_every_intent_explains_why` 已要求它写出不保证的后果。
-- **代价**：第一个 PR 无法开工，直到有人签下入选标准与第一批性质。
-- **备选**：由 agent 起草一批候选性质。不采纳：选性质是人的职责（2.5），且这一步无 oracle（§4）——没有可计算的期望答案可供比对。
-- **我的判断**。
+- **主张**：入选标准三条 + 第一批性质 = 透传不变式（P-04.1、P-04.2、P-09.1、P-09.2），
+  见 `formal/specs.md`。验证工具仍未定，当前实现是有界枚举。
+- **入选标准**（maintainer 签）：存在一次执行使该性质为假，且后果属于之一——
+  1. 客户端拿到的响应与上游不一致（状态、头、字节），导致调用方误判（对应已发生的 #2478）；
+  2. 上游资源（连接、请求）被重复使用或不释放；
+  3. 请求被静默丢弃或永久等待。
+- **依据**：PR #8 正文写明异步重写会动视图、响应构造与回源客户端，风险是"改完之后悄悄少了
+  一条原来成立的行为"；INT-09 有用例但没有改坏行与性质，INT-04 只有单点采样。
+- **代价**：4 条性质共用一个模型，模型与 `app/main.py` 的 blob 绑定，代码一改就 stale。
+- **备选**：先做纯函数 `check_url` 的接受集合（更便宜）。不采纳：它不在重写要动的面上。
+- **我的判断**（标准与第一批由人签；"为什么先做透传"是我提的，依据如上）。
 
 ### D6 假设与界限是结论的一部分
 
@@ -340,20 +346,18 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
 
 ## 8. 文件影响
 
-本 PR 不实现下表任何一项；这是第一个 PR 的范围。
-
-| 文件 | 动作 |
-|---|---|
-| `doc/intents.md` | 不改原文与状态枚举（D2、D8） |
-| `formal/specs.md` | 新增：按 INT 编号分节，四段式（D2、D6） |
-| `formal/<工具相关>` | 新增：第一批 1 个模型（D5，工具待定） |
-| `scripts/formal_check.py` | 新增：三态输出、STALE 检测、运行时缺失标 SKIPPED（D4、D9） |
-| `Makefile` | 新增 `formal-check`（D9）；本仓库当前没有 Makefile |
-| `.github/workflows/test.yaml` | 新增 formal-check job（D9） |
-| `scripts/intent_matrix.py` | 主语换成性质（D9，随 D1） |
-| `tests/test_doc_traceability.py` | 五向追溯（D9） |
-| `tests/mutation_registry.py` | 不动（D7） |
-| `.agents/skills/formal-spec-review/` | 新增（D11） |
+| 文件 | 动作 | 本 PR 状态 |
+|---|---|---|
+| `doc/intents.md` | 不改原文与状态枚举（D2、D8） | 未动 |
+| `formal/specs.md` | 按 INT 编号分节，四段式（D2、D6） | **已落地 4 条**（透传不变式） |
+| `scripts/formal_check.py` | 三态输出、STALE 检测（D4、D9） | **已落地**（有界枚举，无外部工具） |
+| `.github/workflows/test.yaml` | 新增 formal job（D9） | **已落地** |
+| `formal/<工具相关>` | 验证工具与模型（D5，工具待定） | 未做（当前用枚举代替） |
+| `Makefile` | 新增 `formal-check`（D9）；本仓库当前没有 Makefile | 未做 |
+| `scripts/intent_matrix.py` | 主语换成性质（D9，随 D1） | 未做 |
+| `tests/test_doc_traceability.py` | 五向追溯（D9） | 未做（已加 CI 接线守卫覆盖 formal 步骤） |
+| `tests/mutation_registry.py` | 不动（D7） | 未动 |
+| `.agents/skills/formal-spec-review/` | 新增（D11） | 未做 |
 
 ---
 
@@ -384,7 +388,9 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
    不把分类写进流程，也不据此决定建模范围（D5）。
 1. 模型失败时拦合并（红）还是只告警（黄）？维护初期可以黄，但目标里写的是"自动重跑"，
    不是"自动拦截"。
-2. 入选标准与第一批性质（D5）。
+2. **D12 验收**：需要出现至少一次真实的"模型红了、用例没红"；目前只有人为改坏的演示。
 3. 要不要引入 property-based testing：它不是验证，但能把 `test` 判据从样例变成性质测试。
 4. **无结论的处置**：§2.3 把 incomplete 算红（拦合并），D4 说不失败但必须打印——两处不一致，
-   需要人定。（2026-12-14 实现最小样例时发现；样例已删除，结论保留。）
+   需要人定。当前实现按 D4（退出 0 + 告警）。
+5. **结论是否写回 `formal/specs.md`**：D4 说写回；当前实现只打印不写回
+   （写回会在 CI 里产生工作区改动）。需要人定。
