@@ -48,7 +48,7 @@ class _StreamingOnlyUpstream:
         raise AssertionError("代理整体读取了上游响应体（text）")
 
 
-# 性质：P-22.1 响应体按块转发，不整体缓冲
+# 性质：S1-22 响应体按块转发，不整体缓冲
 def test_response_body_is_streamed_not_buffered(client, gh, monkeypatch):
     """回源响应必须按块读、按块转发，不整体读进内存。
 

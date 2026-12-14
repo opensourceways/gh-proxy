@@ -48,7 +48,7 @@ def _capture_prepared_headers(monkeypatch):
     return captured
 
 
-# 性质：P-14.1 回源请求不补 requests 默认头
+# 性质：S1-20 回源请求不补 requests 默认头
 def test_requests_default_headers_are_not_injected_into_upstream(client, gh, monkeypatch):
     """代理不能给上游补 requests 的默认头。
 
@@ -70,7 +70,7 @@ def test_requests_default_headers_are_not_injected_into_upstream(client, gh, mon
     assert "Accept" not in sent, f"requests 默认头被注入回源请求：{sent}"
 
 
-# 性质：P-15.1 `https://` 被折叠成 `https:/` 后仍还原再回源
+# 性质：S1-21 `https://` 被折叠成 `https:/` 后仍还原再回源
 def test_collapsed_double_slash_is_restored_before_upstream(client, gh, monkeypatch):
     """上游服务器把 `https://` 折叠成 `https:/` 之后，代理必须还原再回源。
 

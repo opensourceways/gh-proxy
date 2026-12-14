@@ -21,7 +21,7 @@ class _FakeUpstreamResponse:
         self.raw = None
 
 
-# 性质：P-16.1 回源不传 `verify=False`，证书校验保持开启
+# 性质：S2-08 回源不传 `verify=False`，证书校验保持开启
 def test_upstream_tls_verification_is_not_disabled(client, gh, monkeypatch):
     """回源不能关掉上游证书校验。
 

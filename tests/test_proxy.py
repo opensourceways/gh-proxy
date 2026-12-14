@@ -35,7 +35,7 @@ def upstream(monkeypatch):
     return calls, responses
 
 
-# 性质：P-09.3 上游 4xx/5xx 的状态、body、头原样给客户端，不猜状态码
+# 性质：S1-11 上游 4xx/5xx 的状态、body、头原样给客户端，不猜状态码
 @pytest.mark.parametrize("status,body", [(404, b"Not Found"), (401, b"Repository not found."), (403, b"Forbidden")])
 def test_upstream_http_error_is_passed_through(client, gh, upstream, status, body):
     """上游的 404/401/403 必须原样透传：状态、body、Set-Cookie、Content-Type 都不许改。
@@ -59,9 +59,9 @@ def test_upstream_http_error_is_passed_through(client, gh, upstream, status, bod
     assert resp.headers["Content-Type"].startswith("text/plain")
 
 
-# 性质：P-04.2 响应状态码等于上游状态码
-# 性质：P-09.1 响应 body 字节等于上游 body 字节
-# 性质：P-09.2 响应头包含上游全部头
+# 性质：S1-02 响应状态码等于上游状态码
+# 性质：S1-03 响应 body 字节等于上游 body 字节
+# 性质：S1-04 响应头包含上游全部头
 def test_proxy_passes_through_body_status_and_headers(client, gh, upstream):
     calls, responses = upstream
     responses.append(
@@ -76,7 +76,7 @@ def test_proxy_passes_through_body_status_and_headers(client, gh, upstream):
     assert calls[0]["url"] == "https://github.com/octocat/Hello-World/archive/master.zip"
 
 
-# 性质：P-05.1 query string 原样带到上游
+# 性质：S1-05 query string 原样带到上游
 def test_proxy_keeps_query_string(client, gh, upstream):
     calls, _ = upstream
 
@@ -85,7 +85,7 @@ def test_proxy_keeps_query_string(client, gh, upstream):
     assert calls[0]["url"].endswith("?token=t")
 
 
-# 性质：P-04.1 出站请求头等于客户端请求头去掉 `Host`
+# 性质：S1-01 出站请求头等于客户端请求头去掉 `Host`
 def test_proxy_strips_incoming_host_header(client, gh, upstream):
     calls, _ = upstream
 
@@ -97,7 +97,7 @@ def test_proxy_strips_incoming_host_header(client, gh, upstream):
     assert "Host" not in (calls[0]["headers"] or {})
 
 
-# 性质：P-08.1 上游 `Content-Length` 超过大小上限时 302 到上游
+# 性质：S1-10 上游 `Content-Length` 超过大小上限时 302 到上游
 def test_proxy_redirects_when_content_length_exceeds_limit(client, gh, upstream, monkeypatch):
     calls, responses = upstream
     monkeypatch.setattr(gh, "size_limit", 10)
@@ -111,7 +111,7 @@ def test_proxy_redirects_when_content_length_exceeds_limit(client, gh, upstream,
     )
 
 
-# 性质：P-06.1 上游 `Location` 指回 GitHub 时改写成 `/`+URL
+# 性质：S1-06 上游 `Location` 指回 GitHub 时改写成 `/`+URL
 def test_internal_location_is_rewritten_to_relative_proxy_path(client, gh, upstream):
     calls, responses = upstream
     responses.append(
@@ -129,7 +129,7 @@ def test_internal_location_is_rewritten_to_relative_proxy_path(client, gh, upstr
     )
 
 
-# 性质：P-06.2 上游 `Location` 指向站外时跟随一次
+# 性质：S1-07 上游 `Location` 指向站外时跟随一次
 def test_external_location_is_followed_once(client, gh, upstream):
     calls, responses = upstream
     responses.append(
@@ -146,7 +146,7 @@ def test_external_location_is_followed_once(client, gh, upstream):
     ]
 
 
-# 性质：P-12.1 上游不可达时返回代理失败码，且不回显客户端凭据
+# 性质：S2-09 上游不可达时返回代理失败码，且不回显客户端凭据
 def test_upstream_error_becomes_500_with_message(client, gh, monkeypatch):
     def boom(**kwargs):
         raise RuntimeError("upstream down token=abc123")
@@ -162,7 +162,7 @@ def test_upstream_error_becomes_500_with_message(client, gh, monkeypatch):
     assert b"upstream down" not in resp.data
 
 
-# 性质：P-11.1 流按分块大小切片
+# 性质：S1-15 流按分块大小切片
 def test_iter_content_slices_consumed_body():
     response = FakeUpstreamResponse(body=b"abcdef")
 
@@ -171,7 +171,7 @@ def test_iter_content_slices_consumed_body():
     assert chunks == [b"abc", b"def"]
 
 
-# 性质：P-11.2 已消费的流再读抛错，不静默返回空
+# 性质：S1-16 已消费的流再读抛错，不静默返回空
 def test_iter_content_rejects_consumed_stream():
     response = FakeUpstreamResponse()
     response._content = True

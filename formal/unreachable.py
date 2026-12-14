@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """A2 上游不可达族：2 种失败形态 × 3 条路径 × 2 种 token 形态 = 12 组合。
 
-性质 P-12.1（规约 `doc/specs.md`）：
+性质 S2-09（规约 `doc/specs.md`）：
 
 1. 状态码 ∈ {500, 502}——代理自己产生的失败码，不是 2xx，也不是任何上游状态码；
 2. 响应 body 不含客户端 query 里的 token 值。
@@ -52,5 +52,5 @@ def run(harness, result, started, deadline):
                 if with_token and TOKEN_VALUE in body_text:
                     problems.append(f"body 回显了客户端 token：{short(body_text, 80)}")
                 if problems:
-                    result.violate("P-12.1", f"{combo} → " + "；".join(problems))
+                    result.violate("S2-09", f"{combo} → " + "；".join(problems))
                 harness.patch(harness.fake_upstream)

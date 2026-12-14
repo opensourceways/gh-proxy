@@ -13,9 +13,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 SPECS = REPO / "doc" / "specs.md"
 
-# 模型实现的性质编号；顺序必须与规约里 `## P-xx.x` 的出现顺序一致
-PROPERTIES = ("P-04.1", "P-04.2", "P-09.1", "P-09.2", "P-12.1",
-              "P-DEP.1", "P-DEP.2", "P-DEP.3")
+# 模型实现的性质编号；顺序必须与规约里 `## S1-01` 的出现顺序一致
+PROPERTIES = ("S1-01", "S1-02", "S1-03", "S1-04", "S2-09",
+              "S3-01", "S3-02", "S3-03")
 
 
 class SpecError(Exception):
@@ -27,7 +27,7 @@ def read_spec():
     text = SPECS.read_text(encoding="utf-8")
     modeled = re.search(r"^- 被建模文件：`([^`]+)`", text, re.MULTILINE)
     blob = re.search(r"^- blob：`([0-9a-f]{40})`", text, re.MULTILINE)
-    declared = tuple(re.findall(r"^## (P-(?:\d+|DEP)\.\d+)\s", text, re.MULTILINE))
+    declared = tuple(re.findall(r"^## (S\d-\d+)\s", text, re.MULTILINE))
     if not modeled or not blob:
         raise SpecError(f"{SPECS.relative_to(REPO)} 缺 被建模文件 或 blob 行")
     if declared != PROPERTIES:

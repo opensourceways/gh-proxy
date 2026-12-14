@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """改坏登记表：每条性质的哪一句、用哪条用例锁、把代码改坏成什么样它必须变红。
 
-一行 = 性质（用例上方 `# 性质：P-xx.x` 声明）+ 一条用例 + 一次改坏。改坏用 `find` → `replace`，
+一行 = 性质（用例上方 `# 性质：S1-01` 声明）+ 一条用例 + 一次改坏。改坏用 `find` → `replace`，
 `find` 必须在 `app/main.py` 里恰好出现一次，否则登记行静默失效。
 
 检查命令：`python scripts/mutation_check.py`。
@@ -10,7 +10,7 @@
 
 ROWS = [
     {
-        "property": "P-04.1",
+        "property": "S1-01",
         "clause": "发给上游的请求不带客户端 `Host`",
         "find": "        r_headers.pop('Host')",
         "replace": "        pass",
@@ -18,7 +18,7 @@ ROWS = [
         "must_fail": "tests/test_proxy.py::test_proxy_strips_incoming_host_header",
     },
     {
-        "property": "P-08.1",
+        "property": "S1-10",
         "clause": "上游 `Content-Length` 超过 `size_limit` 时返回 302",
         "find": "int(r.headers['Content-length']) > size_limit",
         "replace": "int(r.headers['Content-length']) < size_limit",
@@ -26,7 +26,7 @@ ROWS = [
         "must_fail": "tests/test_proxy.py::test_proxy_redirects_when_content_length_exceeds_limit",
     },
     {
-        "property": "P-12.1",
+        "property": "S2-09",
         "clause": "`requests` 抛异常时返回 500 + `server error`",
         "find": "        return Response('server error', status=500, headers=headers)",
         "replace": "        raise",
@@ -34,7 +34,7 @@ ROWS = [
         "must_fail": "tests/test_proxy.py::test_upstream_error_becomes_500_with_message",
     },
     {
-        "property": "P-06.1",
+        "property": "S1-06",
         "clause": "上游返回的 `Location` 若仍属于 GitHub，改写成 `/`+URL",
         "find": "                headers['Location'] = '/' + _location",
         "replace": "                headers['Location'] = _location",
@@ -42,7 +42,7 @@ ROWS = [
         "must_fail": "tests/test_proxy.py::test_internal_location_is_rewritten_to_relative_proxy_path",
     },
     {
-        "property": "P-02.1",
+        "property": "S2-04",
         "clause": "黑名单支持 `*` 通配仓库；命中返回 403 且不进代理",
         "find": "                return Response('Forbidden by black list.', status=403)",
         "replace": "                return Response('Forbidden by black list.', status=401)",
@@ -50,7 +50,7 @@ ROWS = [
         "must_fail": "tests/test_handler.py::test_black_list_blocks_repo",
     },
     {
-        "property": "P-07.1",
+        "property": "S1-08",
         "clause": "`blob` 改写成 `@` 形态、`github.com`/`raw.githubusercontent.com` 换成 `cdn.jsdelivr.net/gh`",
         "find": "        u = u.replace('/blob/', '@', 1).replace('github.com', 'cdn.jsdelivr.net/gh', 1)",
         "replace": "        u = u.replace('/blob/', '@', 1)",
@@ -58,7 +58,7 @@ ROWS = [
         "must_fail": "tests/test_handler.py::test_jsdelivr_redirects_blob_urls",
     },
     {
-        "property": "P-14.1",
+        "property": "S1-20",
         "clause": "回源请求不补 `Accept: */*` 等 requests 默认头",
         "find": "requests.sessions.default_headers = lambda: CaseInsensitiveDict()",
         "replace": "requests.sessions.default_headers = lambda: CaseInsensitiveDict({'Accept': '*/*'})",
@@ -66,7 +66,7 @@ ROWS = [
         "must_fail": "tests/test_functional_equivalence.py::test_requests_default_headers_are_not_injected_into_upstream",
     },
     {
-        "property": "P-15.1",
+        "property": "S1-21",
         "clause": "上游服务器把 `//` 折叠成 `/` 之后，代理仍把回源地址还原成 `https://`",
         "find": "u = u.replace('s:/', 's://', 1)",
         "replace": "pass",
@@ -74,7 +74,7 @@ ROWS = [
         "must_fail": "tests/test_functional_equivalence.py::test_collapsed_double_slash_is_restored_before_upstream",
     },
     {
-        "property": "P-16.1",
+        "property": "S2-08",
         "clause": "回源不传 `verify=False`，上游证书校验保持开启",
         "find": "r = requests.request(method=request.method, url=url, data=request.data, headers=r_headers, stream=True, allow_redirects=allow_redirects)",
         "replace": "r = requests.request(method=request.method, url=url, data=request.data, headers=r_headers, stream=True, allow_redirects=allow_redirects, verify=False)",
@@ -82,7 +82,7 @@ ROWS = [
         "must_fail": "tests/test_security.py::test_upstream_tls_verification_is_not_disabled",
     },
     {
-        "property": "P-22.1",
+        "property": "S1-22",
         "clause": "回源响应只按块读取并按块转发，不整体读进内存（`content` / `text` 这类整体读取接口不被调用）",
         "find": "        return Response(generate(), headers=headers, status=r.status_code)",
         "replace": "        return Response(r.content, headers=headers, status=r.status_code)",

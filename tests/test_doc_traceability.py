@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """元测试：性质、用例、改坏登记三者必须对得上。
 
-用例上方写一行或多行 `# 性质：P-xx.x <一句话>`，声明它锁哪条性质。
+用例上方写一行或多行 `# 性质：S1-01 <一句话>`，声明它锁哪条性质。
 规则说明见 doc/meta_test.md。不联网、不导入被测模块。
 """
 
@@ -13,9 +13,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 
 PROP_TAG_RE = re.compile(
-    r"((?:^# 性质：(P-\d+\.\d+)\s+(.+)\n)+)((?:@[^\n]*\n)*)def (test_\w+)\(",
+    r"((?:^# 性质：(S\d-\d+)\s+(.+)\n)+)((?:@[^\n]*\n)*)def (test_\w+)\(",
     re.MULTILINE)
-PROP_LINE_RE = re.compile(r"^# 性质：(P-\d+\.\d+)\s+(.+)$", re.MULTILINE)
+PROP_LINE_RE = re.compile(r"^# 性质：(S\d-\d+)\s+(.+)$", re.MULTILINE)
 FORBIDDEN_IN_TESTS = {"size_limit", "CHUNK_SIZE"}
 HARNESS_FILES = {"test_doc_traceability.py"}
 # 明确不挂性质的用例（必须写理由），键是 文件::用例
@@ -23,7 +23,7 @@ DECLARED_OFF = {}
 
 
 def _tagged_cases():
-    """{P-04.1: [(文件, 用例, 标记到 def 之间的原文, 一句话), ...]}。"""
+    """{S1-01: [(文件, 用例, 标记到 def 之间的原文, 一句话), ...]}。"""
     result = {}
     for path in sorted((REPO / "tests").glob("test_*.py")):
         if path.name in HARNESS_FILES:
@@ -53,7 +53,7 @@ def _rows():
 
 def test_properties_are_parsed():
     tagged = _tagged_cases()
-    assert len(tagged) >= 10, f"只解析到 {len(tagged)} 条性质，检查 `# 性质：P-xx.x 一句话` 格式"
+    assert len(tagged) >= 10, f"只解析到 {len(tagged)} 条性质，检查 `# 性质：S1-01 一句话` 格式"
 
 
 def test_property_sentences_are_consistent():

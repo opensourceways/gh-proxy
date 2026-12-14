@@ -2,7 +2,7 @@
 """C 部署容量模型：排队算术，不是仿真。
 
 把 `tests/integration/ACCEPTANCE.md` 的部署验收 spec 变成配置上的可判定断言
-（P-DEP.1 / P-DEP.2 / P-DEP.3），并枚举上游耗时给出容量边界。
+（S3-01 / S3-02 / S3-03），并枚举上游耗时给出容量边界。
 
 参数不写死：`scripts/container_check.py` 的常量、`tests/integration/nginx.prod.conf`
 的 `uwsgi_read_timeout`、`net.core.somaxconn`（可用环境变量 `SOMAXCONN` 覆盖）。
@@ -52,14 +52,14 @@ def run(result):
 
     if effective_backlog < cfg["requests"]:
         result.violate(
-            "P-DEP.1",
+            "S3-01",
             f"有效 backlog {effective_backlog} < 请求数 {cfg['requests']}"
             f"（UWSGI_LISTEN={cfg['listen']}，somaxconn={cfg['somaxconn']}）")
     if cfg["read_timeout"] < max_wait:
-        result.violate("P-DEP.2",
+        result.violate("S3-02",
                        f"uwsgi_read_timeout {cfg['read_timeout']}s < 最大排队等待 {max_wait}s")
     if drain > cfg["consume_window"]:
-        result.violate("P-DEP.3", f"排空 {drain}s > 窗口 {cfg['consume_window']}s")
+        result.violate("S3-03", f"排空 {drain}s > 窗口 {cfg['consume_window']}s")
 
     # 枚举上游耗时，给出「spec 还能成立的最大 T」——这才是可宣布的容量边界
     ok_delays = [d for d in range(1, 31)

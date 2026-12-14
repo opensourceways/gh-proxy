@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """A1 透传族：9 状态码 × 64 头子集 × 5 种 body = 2880 组合。
 
-性质（规约 `doc/specs.md` 的 P-04.1 / P-04.2 / P-09.1 / P-09.2）：
+性质（规约 `doc/specs.md` 的 S1-01 / S1-02 / S1-03 / S1-04）：
 
-- P-04.1 出站请求头等于客户端请求头去掉 `Host`
-- P-04.2 响应状态码等于上游状态码
-- P-09.1 响应 body 字节等于上游 body 字节
-- P-09.2 响应头包含上游全部头
+- S1-01 出站请求头等于客户端请求头去掉 `Host`
+- S1-02 响应状态码等于上游状态码
+- S1-03 响应 body 字节等于上游 body 字节
+- S1-04 响应头包含上游全部头
 """
 
 # Third Party Libraries
@@ -75,18 +75,18 @@ def run(harness, result, started, deadline):
                 problems.append(f"出站头缺 {name}（客户端发 {short(value)}，"
                                 f"出站 {short(sent.get(name.lower()))}）")
         if problems:
-            result.violate("P-04.1", f"{combo} → " + "；".join(problems))
+            result.violate("S1-01", f"{combo} → " + "；".join(problems))
 
         if resp.status_code != status:
-            result.violate("P-04.2", f"{combo} → 客户端拿到 {resp.status_code}")
+            result.violate("S1-02", f"{combo} → 客户端拿到 {resp.status_code}")
 
         if resp.content != body:
-            result.violate("P-09.1",
+            result.violate("S1-03",
                            f"{combo} → 客户端拿到 {len(resp.content)}B，"
                            f"前 16 字节 {resp.content[:16]!r}")
 
         missing = [f"{name}（上游 {short(value)}，客户端 {short(resp.headers.get(name))}）"
                    for name, value in headers.items() if resp.headers.get(name) != value]
         if missing:
-            result.violate("P-09.2", f"{combo} → " + "；".join(missing))
+            result.violate("S1-04", f"{combo} → " + "；".join(missing))
         resp.close()

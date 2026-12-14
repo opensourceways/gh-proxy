@@ -35,7 +35,7 @@ def run_case(case: str, cwd: Path, pythonpath: str = "") -> subprocess.Completed
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--only", default="", help="只跑某条性质，如 P-04.1")
+    parser.add_argument("--only", default="", help="只跑某条性质，如 S1-01")
     args = parser.parse_args()
 
     source = (REPO / "app" / "main.py").read_text(encoding="utf-8")

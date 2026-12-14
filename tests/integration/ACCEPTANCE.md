@@ -66,6 +66,6 @@ C3 同时断言「实测排空时间与模型预测的偏差 ≤ 15%」——模
 
 - ingress / ELB / WAF、节点 sysctl、真实上游网络；
 - fd 耗尽（见上）；
-- 生产 Pod `somaxconn=128`：容器里的绿**不代表生产成立**，见 C 的 P-DEP.1。
+- 生产 Pod `somaxconn=128`：容器里的绿**不代表生产成立**，见 `doc/specs.md` 的 S3-01。
 
 ---
