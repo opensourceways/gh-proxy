@@ -43,6 +43,7 @@ PROD_ENV = {
     "UWSGI_LISTEN": "1024",
 }
 # spec：1000 并发、观察 300s，期间不许出现 502/500/504
+CPU_LIMIT = "2"   # 与生产 Pod 的 CPU limit 一致
 BURST = 1000
 OBSERVE = 300
 CLIENT_TIMEOUT = 320  # 比观察窗口略长，保证 300s 内的错误状态码能被看到
@@ -97,6 +98,8 @@ def start_container(image: str, certs: Path, logs: Path):
     cmd += ["-v", f"{certs}:/certs:ro", "-v", f"{FIXTURES}:/fixtures:ro",
             "-v", f"{logs}:/var/log/nginx",
             "--ulimit", "nofile=16384:16384",
+            # 生产 Pod 的 CPU limit 是 2；容器同样限流，避免在 20 核宿主上测出假通过
+            "--cpus", CPU_LIMIT,
             "-e", "REQUESTS_CA_BUNDLE=/certs/ca.pem"]
     for key, value in PROD_ENV.items():
         cmd += ["-e", f"{key}={value}"]

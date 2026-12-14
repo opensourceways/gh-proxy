@@ -204,7 +204,7 @@ Flask 层观察不到 nginx + uWSGI 的行为，这一层由容器级集成测�
 |---|---|---|---|
 | `UWSGI_LISTEN` | `1024` | 未设 → uWSGI 默认 100 | 队列满 → nginx `connect()` EAGAIN → 502 |
 | `worker_connections` | `8192` | `1024` | 1000 客户端 + 1000 上游连接放不下 |
-| `worker_processes` | `auto` | `1` | 单 worker 承载不了 |
+| `worker_processes` | `2`（按 CPU limit 钉住） | `1` | 单 worker 承载不了；`auto` 会取进程可见核数，生产 nproc=32 而 limit=2 |
 | `worker_rlimit_nofile` | `16384` | 未设，容器 `ulimit -n` 1024 | fd 耗尽 |
 | `uwsgi_read_timeout` | `360s` | 默认 `60s` | 排队请求 60s 后 504 |
 | `uwsgi_send_timeout` | `360s` | 默认 `60s` | 同上 |
@@ -213,7 +213,8 @@ Flask 层观察不到 nginx + uWSGI 的行为，这一层由容器级集成测�
 | 上游超时 | 不设 | 不设 | 设短了会让 worker 提前返回 500 |
 
 前六项在仓库的 fixture 里：`tests/integration/nginx.main.conf`、
-`tests/integration/nginx.prod.conf`、`scripts/container_check.py` 的 `PROD_ENV` 与 `--ulimit`。
+`tests/integration/nginx.prod.conf`、`scripts/container_check.py` 的 `PROD_ENV` 与 `--ulimit`；
+容器另外按 `--cpus 2` 限流，与生产的 CPU limit 一致（2026-12-14 实测：`worker_processes 2` + `--cpus 2` 同样通过）。
 
 ### 断言与实跑（2026-12-14，容器内）
 
