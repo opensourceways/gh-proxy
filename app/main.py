@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import socket
 import sys
 import threading
 import time
@@ -129,6 +130,7 @@ _phase_local = threading.local()
 
 def _reset_phases():
     _phase_local.phases = {}
+    _phase_local.stages = set()
 
 
 def _record_phase(name, seconds):
@@ -139,25 +141,81 @@ def _record_phase(name, seconds):
     phases[name] = phases.get(name, 0.0) + seconds
 
 
-def _collect_phases(header_s):
+def _mark_stage(name):
+    """记录已成功走完的阶段，失败时据此判断卡在哪一步。"""
+    stages = getattr(_phase_local, 'stages', None)
+    if stages is None:
+        stages = set()
+        _phase_local.stages = stages
+    stages.add(name)
+
+
+def _collect_phases(header_s=None):
     phases = getattr(_phase_local, 'phases', None) or {}
     connect_s = phases.get('connect_s', 0.0)
     tls_s = phases.get('tls_s', 0.0)
-    return {
+    collected = {
         'connect_ms': round(connect_s * 1000, 1),
         'tls_ms': round(tls_s * 1000, 1),
-        # 请求发出 -> 收到响应头，扣除建连与握手，避免与上面两段重复计时
-        'ttfb_ms': round(max(0.0, header_s - connect_s - tls_s) * 1000, 1),
     }
+    if header_s is not None:
+        # 请求发出 -> 收到响应头，扣除建连与握手，避免与上面两段重复计时
+        collected['ttfb_ms'] = round(max(0.0, header_s - connect_s - tls_s) * 1000, 1)
+    return collected
+
+
+def _exc_chain(e):
+    """展开 requests/urllib3 的多层包装，找到最内层真正的错误。"""
+    seen = set()
+    while e is not None and id(e) not in seen:
+        seen.add(id(e))
+        yield e
+        args = getattr(e, 'args', ())
+        nxt = args[0] if args and isinstance(args[0], BaseException) else None
+        e = nxt or e.__cause__ or e.__context__
+
+
+def _exc_errno(e):
+    """取最内层 errno/strerror：RST(104)、超时(110)、DNS(-2/-3) 靠它区分。"""
+    for item in _exc_chain(e):
+        if isinstance(item, socket.gaierror):
+            return item.errno, item.strerror or str(item)
+        code = getattr(item, 'errno', None)
+        if isinstance(code, int):
+            return code, getattr(item, 'strerror', None) or str(item)
+    return None, None
+
+
+def _error_stage(e):
+    """判定失败发生在哪一步，而不是只看异常类型。"""
+    for item in _exc_chain(e):
+        if isinstance(item, socket.gaierror):
+            return 'dns'
+    stages = getattr(_phase_local, 'stages', set())
+    if 'connect' not in stages:
+        return 'connect'
+    if 'tls' not in stages:
+        return 'tls'
+    return 'header'
+
+
+_UPSTREAM_OUTCOME = {
+    'dns': 'upstream_dns_error',
+    'connect': 'upstream_connect_error',
+    'tls': 'upstream_tls_error',
+    'header': 'upstream_header_error',
+}
 
 
 class _TimedHTTPConnection(HTTPConnection):
     def _new_conn(self):
         started = time.perf_counter()
         try:
-            return super()._new_conn()
+            conn = super()._new_conn()
         finally:
             _record_phase('connect_s', time.perf_counter() - started)
+        _mark_stage('connect')
+        return conn
 
 
 class _TimedHTTPSConnection(HTTPSConnection):
@@ -168,10 +226,12 @@ class _TimedHTTPSConnection(HTTPSConnection):
     def _new_conn(self):
         started = time.perf_counter()
         try:
-            return super()._new_conn()
+            conn = super()._new_conn()
         finally:
             self._tcp_s = time.perf_counter() - started
             _record_phase('connect_s', self._tcp_s)
+        _mark_stage('connect')
+        return conn
 
     def connect(self):
         started = time.perf_counter()
@@ -180,6 +240,7 @@ class _TimedHTTPSConnection(HTTPSConnection):
         finally:
             # urllib3 把 TCP 与 TLS 都放在 connect() 里，TLS 取差值近似
             _record_phase('tls_s', max(0.0, time.perf_counter() - started - self._tcp_s))
+        _mark_stage('tls')
 
 
 class _TimedHTTPConnectionPool(HTTPConnectionPool):
@@ -232,6 +293,10 @@ def _init_request_context():
     g.streaming = False
     g.bodyless = False
     g.phases = None
+    g.error_stage = None
+    g.errno = None
+    g.error_detail = None
+    g.waited_ms = None
 
 
 @app.after_request
@@ -250,6 +315,11 @@ def _log_access(response):
         'status': response.status_code,
         'outcome': g.get('outcome', 'ok'),
         'error': g.get('error'),
+        # 失败阶段 + errno：区分 DNS/连不上/握手/等响应头/传 body
+        'error_stage': g.get('error_stage'),
+        'errno': g.get('errno'),
+        'error_detail': g.get('error_detail'),
+        'waited_ms': g.get('waited_ms'),
         # HEAD/1xx/204/304 不发送响应体，字节数固定为 0
         'bytes_sent': 0 if g.get('bodyless') else (content_length or 0),
         'content_length': content_length,
@@ -338,10 +408,23 @@ class AccessLogStream(object):
         self._read_s = 0.0
         self._outcome = 'ok'
         self._error = None
+        self._error_stage = None
+        self._errno = None
+        self._error_detail = None
+        self._waited_ms = None
+        self._last_progress = time.monotonic()
         self._done = False
 
     def __iter__(self):
         return self
+
+    def _record_error(self, e, outcome):
+        self._outcome = outcome
+        self._error = type(e).__name__
+        self._error_stage = 'body'
+        self._errno, self._error_detail = _exc_errno(e)
+        # 距上一次收到上游数据的间隔，即“停了多久”
+        self._waited_ms = int((time.monotonic() - self._last_progress) * 1000)
 
     def __next__(self):
         started = time.perf_counter()
@@ -353,18 +436,17 @@ class AccessLogStream(object):
             raise
         except (ChunkedEncodingError, ContentDecodingError, ConnectionError) as e:
             self._read_s += time.perf_counter() - started
-            self._outcome = 'upstream_reset'
-            self._error = type(e).__name__
+            self._record_error(e, 'upstream_reset')
             self._finish()
             raise
         except Exception as e:
             self._read_s += time.perf_counter() - started
-            self._outcome = 'upstream_error'
-            self._error = type(e).__name__
+            self._record_error(e, 'upstream_error')
             self._finish()
             raise
         self._read_s += time.perf_counter() - started
         self._sent += len(chunk)
+        self._last_progress = time.monotonic()
         return chunk
 
     def close(self):
@@ -374,6 +456,9 @@ class AccessLogStream(object):
                 close()
         except Exception:
             pass
+        if not self._done and self._outcome == 'ok':
+            # 客户端断开：记下距最后一次收到上游数据的间隔
+            self._waited_ms = int((time.monotonic() - self._last_progress) * 1000)
         # 已正常结束或已因异常记录过时，_finish 内部会直接返回
         self._finish('client_disconnect')
 
@@ -394,6 +479,10 @@ class AccessLogStream(object):
         fields.update({
             'outcome': self._outcome,
             'error': self._error,
+            'error_stage': self._error_stage,
+            'errno': self._errno,
+            'error_detail': self._error_detail,
+            'waited_ms': self._waited_ms,
             'bytes_sent': self._sent,
             'content_length': self._content_length,
             'truncated': truncated,
@@ -484,6 +573,8 @@ def proxy(u, allow_redirects=False, hop=0):
     session = None
     phase_started = time.perf_counter()
     _reset_phases()
+    # 多跳时清掉上一跳的阶段数据，异常日志必须是失败那一跳的
+    g.phases = None
     try:
         url = u + request.url.replace(request.base_url, '', 1)
         if url.startswith('https:/') and not url.startswith('https://'):
@@ -543,10 +634,20 @@ def proxy(u, allow_redirects=False, hop=0):
         g.streaming = True
         return response
     except Exception as e:
-        if g.get('phases') is None:
-            g.phases = _collect_phases(time.perf_counter() - phase_started)
-        g.outcome = 'upstream_connect_error' if isinstance(e, ConnectionError) else 'upstream_error'
+        waited_ms = int((time.perf_counter() - phase_started) * 1000)
+        # 按已完成的阶段判断卡在哪一步；标量只看异常类型会把
+        # “等响应头被 reset”误记成“连不上”。
+        if isinstance(e, ConnectionError):
+            stage = _error_stage(e)
+            g.outcome = _UPSTREAM_OUTCOME[stage]
+        else:
+            stage = None
+            g.outcome = 'upstream_error'
+        g.phases = _collect_phases()
         g.error = type(e).__name__
+        g.error_stage = stage
+        g.errno, g.error_detail = _exc_errno(e)
+        g.waited_ms = waited_ms
         # 响应已拿到但后续（读 headers、构造 Response）抛异常时，Session.close()
         # 关不掉已 checkout 的连接，需要显式关闭响应。
         _close_quietly(r)

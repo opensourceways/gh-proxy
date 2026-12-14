@@ -6,6 +6,7 @@
 import io
 import json
 import os
+import socket
 import sys
 import unittest
 from contextlib import redirect_stdout
@@ -175,7 +176,62 @@ class ObservabilityTest(unittest.TestCase):
         self.assertIsNotNone(exc)
         self.assertEqual(len(recs), 1)
         self.assertEqual(recs[0]['outcome'], 'upstream_reset')
+        self.assertEqual(recs[0]['error_stage'], 'body')
         self.assertTrue(self.fake.closed)
+
+    def test_header_stage_error_is_classified_by_stage(self):
+        def raise_reset(**kwargs):
+            main._record_phase('connect_s', 0.01)
+            main._record_phase('tls_s', 0.02)
+            main._mark_stage('connect')
+            main._mark_stage('tls')
+            raise requests.ConnectionError(ConnectionResetError(104, 'Connection reset by peer'))
+        main._session_request = raise_reset
+        resp, _, _, recs = self._call()
+        self.assertEqual(resp.status_code, 500)
+        self.assertEqual(len(recs), 1)
+        self.assertEqual(recs[0]['outcome'], 'upstream_header_error')
+        self.assertEqual(recs[0]['error_stage'], 'header')
+        self.assertEqual(recs[0]['error'], 'ConnectionError')
+        self.assertEqual(recs[0]['errno'], 104)
+        self.assertIn('reset', recs[0]['error_detail'])
+        # 响应头没收到，就不能有 ttfb
+        self.assertNotIn('ttfb_ms', recs[0]['phases'])
+        self.assertIsNotNone(recs[0]['waited_ms'])
+
+    def test_dns_error_is_classified_by_errno(self):
+        def raise_dns(**kwargs):
+            raise requests.ConnectionError(socket.gaierror(-2, 'Name or service not known'))
+        main._session_request = raise_dns
+        resp, _, _, recs = self._call()
+        self.assertEqual(resp.status_code, 500)
+        self.assertEqual(recs[0]['outcome'], 'upstream_dns_error')
+        self.assertEqual(recs[0]['error_stage'], 'dns')
+        self.assertEqual(recs[0]['errno'], -2)
+
+    def test_second_hop_failure_does_not_reuse_first_hop_phases(self):
+        calls = {'n': 0}
+
+        def fake(**kwargs):
+            calls['n'] += 1
+            if calls['n'] == 1:
+                main._record_phase('connect_s', 0.01)
+                main._mark_stage('connect')
+                main._mark_stage('tls')
+                return (FakeResp([], status=302, headers={
+                    'Location': 'https://codeload.github.com/o/r/tar.gz/x'}),
+                    FakeSession(None), 0.05)
+            main._mark_stage('connect')
+            main._mark_stage('tls')
+            raise requests.ConnectionError(ConnectionResetError(104, 'reset'))
+        main._session_request = fake
+        resp, _, _, recs = self._call()
+        self.assertEqual(resp.status_code, 500)
+        self.assertEqual(calls['n'], 2)
+        self.assertEqual(recs[0]['hops'], 1)
+        self.assertEqual(recs[0]['outcome'], 'upstream_header_error')
+        # 第一跳的 ttfb 不能出现在第二跳的失败日志里
+        self.assertNotIn('ttfb_ms', recs[0]['phases'])
 
     def test_head_is_logged_once_without_body(self):
         self.fake = FakeResp([b'abc'], content_length=3)
