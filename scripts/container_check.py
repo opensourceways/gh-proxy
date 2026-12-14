@@ -39,14 +39,14 @@ PROD_ENV = {
     "UWSGI_PROCESSES": "32",
     "UWSGI_CHEAPER": "16",
     "UWSGI_CHEAPER_INITIAL": "16",
-    # 1000 并发不能被队列拒绝：backlog 必须 ≥ 1000（还需 net.core.somaxconn ≥ 1024）
-    "UWSGI_LISTEN": "1024",
+    # 2000 并发不能被队列拒绝：backlog 必须 ≥ 2000（还需 net.core.somaxconn ≥ 2048）
+    "UWSGI_LISTEN": "2048",
 }
 # spec：1000 并发；5 分钟内不许 502/500/504；10 分钟内 1000 个必须全部消化完
 CPU_LIMIT = "2"      # 与生产 Pod 的 CPU limit 一致
 TOLERANCE = 0.15     # 实测排空时间与模型预测的允许偏差
-BURST = 1000
-ORIGIN_DELAY = 15    # 假上游每个请求耗时（秒）；容量上界见 formal/specs.md
+BURST = 2000
+ORIGIN_DELAY = 8     # 假上游每个请求耗时（秒）；N=2000/W=32 下上界是 600/63≈9.5s，见 formal/specs.md
 NO_ERROR_WINDOW = 300
 CONSUME_WINDOW = 600
 CLIENT_TIMEOUT = 660  # 比 10 分钟窗口略长：超时即视为没消化完
@@ -261,7 +261,7 @@ def main() -> int:
             return 1
         failures = []
         for name, check in (("C1 大响应头不吞状态码", check_c1),
-                            ("C3 1000 并发：5min 无 502/500/504，10min 全部消化", check_c3)):
+                            (f"C3 {BURST} 并发：5min 无 502/500/504，10min 全部消化", check_c3)):
             ok, detail = check()
             print(f"  {'OK ' if ok else 'FAIL'} {name}：{detail}")
             if not ok:
