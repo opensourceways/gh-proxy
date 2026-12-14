@@ -29,8 +29,10 @@ CI job 都不在本 PR 内，`app/` 不动。
 
 ## 2. 工作流
 
-图见 [formal_workflow.svg](./formal_workflow.svg)。三段：上段是文章的五步（一次调查），
-中段是本仓库的 CI 扩展（维护），下段是结果去向。
+![形式化验证工作流：文章五步 + 本仓库 CI + 门禁结果](./formal_workflow.svg)
+
+三段：上段是文章的五步（一次调查），中段是本仓库的 CI 扩展（维护），下段是结果去向。
+图源文件：[formal_workflow.svg](./formal_workflow.svg)。
 
 ### 2.1 五步与产物
 
