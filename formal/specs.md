@@ -187,53 +187,118 @@ maintainer 签下的是**一条**性质，编号 **P-透传.1**，表述原文�
 
 ---
 
-## 部署层：1000 并发 300s 内不许 502/500/504
+## 部署层：spec 与它的证据
 
-Flask 层观察不到 nginx + uWSGI 的行为，这一层由容器级集成测试看护：
+Flask 层观察不到 nginx + uWSGI，这一层由容器级集成测试看护：
 `.github/workflows/test.yaml` 的 `container` job（`docker build` 本仓库镜像 +
 `scripts/container_check.py`）。假上游 `tests/integration/origin.py` 在容器内，
 不需要真实出网。
 
-### spec
+### spec（参数化）
 
-1000 个并发请求、观察 300 秒，期间**不许出现 502 / 500 / 504**。排队等待可以，失败不行。
+给定 **N = 1000 并发**、每请求服务时间 **S**（上游耗时 + 代理开销）：
 
-### 达成这个 spec 的配置（容器内实测通过）
+1. 前 300 秒内**不许出现 502 / 500 / 504**；
+2. 600 秒内 **N 个必须全部完成**。
+
+没有 S，第二条没有意义：S 越大越排不完。所以 S 必须写出来，结论才是关于系统的。
+
+### 达成 spec 的配置（容器内实测）
 
 | 项 | 值 | 镜像/生产原值 | 不改会怎样 |
 |---|---|---|---|
-| `UWSGI_LISTEN` | `1024` | 未设 → uWSGI 默认 100 | 队列满 → nginx `connect()` EAGAIN → 502 |
-| `worker_connections` | `8192` | `1024` | 1000 客户端 + 1000 上游连接放不下 |
-| `worker_processes` | `2`（按 CPU limit 钉住） | `1` | 单 worker 承载不了；`auto` 会取进程可见核数，生产 nproc=32 而 limit=2 |
+| `UWSGI_LISTEN` | `1024` | 未设 → uWSGI 默认 100 | 队列满 → 502 |
+| `worker_connections` | `8192` | `1024` | 1000 客户端 + 1000 上游放不下 |
+| `worker_processes` | `2`（按 CPU limit 钉住） | `1` | `auto` 会取进程可见核数，生产 nproc=32 而 limit=2 |
 | `worker_rlimit_nofile` | `16384` | 未设，容器 `ulimit -n` 1024 | fd 耗尽 |
-| `uwsgi_read_timeout` | `360s` | 默认 `60s` | 排队请求 60s 后 504 |
-| `uwsgi_send_timeout` | `360s` | 默认 `60s` | 同上 |
+| `uwsgi_read_timeout` | `600s` | 默认 `60s` | 排队请求 504 |
+| `uwsgi_send_timeout` | `600s` | 默认 `60s` | 同上 |
 | 缓冲 | 64k / 8×64k / 128k | 生产同值 | 回退 4k 会吞状态码（#2478） |
 | `net.core.somaxconn` | ≥ 1024 | 容器 4096；**生产 Pod 128** | `listen` 被静默截断 → 502 |
-| 上游超时 | 不设 | 不设 | 设短了会让 worker 提前返回 500 |
+| 上游超时 | 不设 | 不设 | 设短了 worker 会提前 500 |
 
-前六项在仓库的 fixture 里：`tests/integration/nginx.main.conf`、
-`tests/integration/nginx.prod.conf`、`scripts/container_check.py` 的 `PROD_ENV` 与 `--ulimit`；
-容器另外按 `--cpus 2` 限流，与生产的 CPU limit 一致（2026-12-14 实测：`worker_processes 2` + `--cpus 2` 同样通过）。
+前六项在仓库 fixture 里；容器另外 `--ulimit nofile=16384:16384`、`--cpus 2`。
 
-### 断言与实跑（2026-12-14，容器内）
+### 实测（2026-12-14，S = 15s）
 
-| 编号 | 断言 | 实跑 |
-|---|---|---|
-| C1 | 上游 404 + 约 5.5KB 响应头原样到客户端（#2478 回归） | 客户端 404，上游 19 个响应头 |
-| C3 | 1000 并发、观察 300s，无 502/500/504；nginx 日志无队列满拒绝、无 fd 耗尽 | 1000 个全部 pending（客户端超时），`failed(11)=0`、`too many open files=0` |
+```
+C1 上游 404 + 约 5.5KB 响应头 → 客户端 404（19 个响应头）
+C3 突发 1000 并发 → {'200': 1000}，耗时 496.8s
+   nginx 日志：failed(11)=0、too many open files=0
+   模型预测 ceil(1000/32) × 15 = 480s，偏差 +3.5%（容差 15%）
+```
 
-### 生产还差三件事（容器测不到）
+C3 同时断言「实测排空时间与模型预测的偏差 ≤ 15%」——模型错了这条就红。
 
-1. **生产 Pod `net.core.somaxconn=128`**：`UWSGI_LISTEN=1024` 会被静默截断成 128，
-   队列照样满。它是 unsafe sysctl，要 kubelet `--allowed-unsafe-sysctls` 或 privileged initContainer。
-2. **部署覆盖了容器 command**：生产的 `command` 直接跑 `/uwsgi-nginx-entrypoint.sh` +
-   `cp … conf.d/nginx.conf` + `exec /start.sh`，**本仓库的 `entrypoint.sh` 不执行**，
-   所以仓库提供的 `/app/nginx.conf`（主配置）不会生效；生产仍是镜像的
-   `worker_processes 1` / `worker_connections 1024`。要改主配置得改部署。
-3. **Pod 的 fd 上限**未核实（k8s 默认与节点有关），`worker_rlimit_nofile` 需要它够高。
+### 反向对照（证明这条测试会红）
 
-ingress 侧 `proxy-read-timeout 3600` 已满足 5 分钟窗口。
+改坏一处配置，C3 必须变红；不红就说明这条测试不能当证据用。
+
+| 反控 | 改坏什么 | 实测结果 | 机制对得上？ |
+|---|---|---|---|
+| `listen` | `UWSGI_LISTEN=100` | 883 个 502、117 个 200，76.0s；nginx 日志 `failed(11)` 883 次 | ✅ 队列满 → 502 |
+| `read_timeout` | `uwsgi_read_timeout 60s` | 930 个 504、70 个 200，61.3s | ✅ 排队超时 → 504 |
+
+**fd 饥饿没有可用反控**：试过把 `worker_connections` / `worker_rlimit_nofile` 改成 1024
+与 512，两次 C3 都变红（7 个 500 / 362 个 500），但 nginx 日志里**没有任何**
+`too many open files` 或 `worker_connections are not enough`，失败机制对不上，
+不能算验证过，已从 harness 里撤掉。fd 耗尽这一路目前**没有被证明能测出来**。
+
+### 测不到
+
+- ingress / ELB / WAF、节点 sysctl、真实上游网络；
+- fd 耗尽（见上）；
+- 生产 Pod `somaxconn=128`：容器里的绿**不代表生产成立**，见下一节 P-DEP.1。
+
+---
+
+## 部署容量模型（第三阶段）
+
+容器测试验的是**一点**（T=15s、somaxconn=4096）。这一族把 spec 变成**配置上的可判定断言**，
+并枚举上游耗时给出容量边界——毫秒级，不需要 10 分钟的容器跑。
+
+- 模型：`scripts/formal_check.py` 第三阶段（排队算术，不是仿真）
+- 参数来源（不写死）：`scripts/container_check.py` 的 `PROD_ENV` / `BURST` / `ORIGIN_DELAY` /
+  `CONSUME_WINDOW`，`tests/integration/nginx.prod.conf` 的 `uwsgi_read_timeout`，
+  `net.core.somaxconn`（读 `/proc/sys/net/core/somaxconn`，可用环境变量 `SOMAXCONN` 覆盖，
+  用来评估生产）
+- 假设：worker 全被占满时按批处理，每批 W 个请求同时进行，批数 = `ceil(N/W)`；
+  忽略 worker 扩缩容的过渡时间与响应体传输时间
+- 界限：上游单请求耗时 T ∈ {1, …, 30} 秒
+
+## P-DEP.1 队列不拒绝
+
+- 意图：spec 第一条（不许 502）
+- 条件：N 个并发同时到达
+- 假设：见本族共用设定
+- 界限：N 取配置值（1000）
+- 结论：`min(UWSGI_LISTEN, somaxconn) ≥ N`。内核会按 `somaxconn` 静默截断 backlog，
+  截断后队列满 → nginx `connect()` EAGAIN → 502
+
+## P-DEP.2 排队期间不 504
+
+- 意图：spec 第一条（不许 504）
+- 条件：请求在 accept 队列里等待 worker
+- 假设：见本族共用设定
+- 界限：T ∈ {1, …, 30} 秒
+- 结论：`uwsgi_read_timeout ≥ ceil(N/W) × T`（最大排队等待）
+
+## P-DEP.3 全部消化
+
+- 意图：spec 第二条（10 分钟内 1000 个全部完成）
+- 条件：同上
+- 假设：见本族共用设定
+- 界限：T ∈ {1, …, 30} 秒
+- 结论：`ceil(N/W) × T ≤ D`（D = 600s）
+
+### 这条模型给出的可宣布结论
+
+配置（N=1000、W=32、`UWSGI_LISTEN=1024`、`uwsgi_read_timeout=600s`）下：
+
+- `somaxconn=4096`（容器）：spec 成立的上游耗时上界是 **T ≤ 18 秒**；T=19 秒时排空 608s > 600s；
+- `somaxconn=128`（生产 Pod）：有效 backlog = 128 < 1000 → **P-DEP.1 不成立**，spec 在生产不成立。
+
+也就是：这条 spec 现在只在容器里成立；生产要成立，必须先把 `somaxconn` 抬到 ≥ 1024。
 
 ---
 

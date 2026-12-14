@@ -42,11 +42,15 @@ PROD_ENV = {
     # 1000 并发不能被队列拒绝：backlog 必须 ≥ 1000（还需 net.core.somaxconn ≥ 1024）
     "UWSGI_LISTEN": "1024",
 }
-# spec：1000 并发、观察 300s，期间不许出现 502/500/504
-CPU_LIMIT = "2"   # 与生产 Pod 的 CPU limit 一致
+# spec：1000 并发；5 分钟内不许 502/500/504；10 分钟内 1000 个必须全部消化完
+CPU_LIMIT = "2"      # 与生产 Pod 的 CPU limit 一致
+TOLERANCE = 0.15     # 实测排空时间与模型预测的允许偏差
 BURST = 1000
-OBSERVE = 300
-CLIENT_TIMEOUT = 320  # 比观察窗口略长，保证 300s 内的错误状态码能被看到
+ORIGIN_DELAY = 15    # 假上游每个请求耗时（秒）；容量上界见 formal/specs.md
+NO_ERROR_WINDOW = 300
+CONSUME_WINDOW = 600
+CLIENT_TIMEOUT = 660  # 比 10 分钟窗口略长：超时即视为没消化完
+NEGATIVE_CLIENT_TIMEOUT = 120  # 反控只问「会不会可见地失败」，不必等满 10 分钟
 
 START_CMD = (
     "python3 /fixtures/origin.py 443 & sleep 2; "
@@ -90,19 +94,41 @@ def certs_dir() -> Path:
     return directory
 
 
-def start_container(image: str, certs: Path, logs: Path):
+# 只留机制清楚、实测对得上的两条；fd 那条试过两次（1024 / 512）都变红，
+# 但 nginx 日志里没有任何 fd 或连接槽位耗尽记录，失败机制对不上，已撤掉
+NEGATIVE_CONTROLS = ("listen", "read_timeout")
+
+
+def broken_fixtures(kind: str, workdir: Path) -> Path:
+    """把 fixture 拷到临时目录并改坏一处，返回该目录（挂成 /fixtures）。"""
+    target = workdir / "fixtures"
+    shutil.copytree(FIXTURES, target)
+    conf = target / "nginx.prod.conf"
+    main_conf = target / "nginx.main.conf"
+    if kind == "read_timeout":
+        conf.write_text(conf.read_text(encoding="utf-8")
+                        .replace("uwsgi_read_timeout 600s;", "uwsgi_read_timeout 60s;"),
+                        encoding="utf-8")
+    return target
+
+
+def start_container(image: str, certs: Path, logs: Path, fixtures: Path = FIXTURES,
+                    listen: str = "", nofile: str = "16384"):
     run(["docker", "rm", "-f", NAME])
     cmd = ["docker", "run", "-d", "--name", NAME]
     for host in HOSTS:
         cmd += ["--add-host", f"{host}:127.0.0.1"]
-    cmd += ["-v", f"{certs}:/certs:ro", "-v", f"{FIXTURES}:/fixtures:ro",
+    cmd += ["-v", f"{certs}:/certs:ro", "-v", f"{fixtures}:/fixtures:ro",
             "-v", f"{logs}:/var/log/nginx",
-            "--ulimit", "nofile=16384:16384",
+            "--ulimit", f"nofile={nofile}:{nofile}",
             # 生产 Pod 的 CPU limit 是 2；容器同样限流，避免在 20 核宿主上测出假通过
             "--cpus", CPU_LIMIT,
-            "-e", "REQUESTS_CA_BUNDLE=/certs/ca.pem"]
+            "-e", "REQUESTS_CA_BUNDLE=/certs/ca.pem",
+            "-e", f"ORIGIN_DELAY={ORIGIN_DELAY}"]
     for key, value in PROD_ENV.items():
         cmd += ["-e", f"{key}={value}"]
+    if listen:
+        cmd += ["-e", f"UWSGI_LISTEN={listen}"]
     cmd += [image, "sh", "-c", START_CMD]
     result = run(cmd)
     if result.returncode != 0:
@@ -147,11 +173,13 @@ def check_c1():
     return ok, f"客户端状态码={data['status']}（期望 404），上游响应头 {data['headers']} 个"
 
 
-def check_c3():
-    """spec：1000 并发、观察 300s，期间不许有 502 / 500 / 504。"""
+def check_c3(client_timeout=None):
+    """spec：5 分钟内无 502/500/504；10 分钟内 1000 个全部消化完。"""
     url = "http://127.0.0.1:80/https://raw.githubusercontent.com/octocat/Hello-World/master/README"
+    timeout = client_timeout or CLIENT_TIMEOUT
     result = run(["docker", "exec", NAME, "python3", "/fixtures/burst.py",
-                  url, str(BURST), str(CLIENT_TIMEOUT)], timeout=OBSERVE + 120)
+                  url, str(BURST), str(timeout)],
+                 timeout=(CONSUME_WINDOW + 180) if not client_timeout else client_timeout + 120)
     if result.returncode != 0:
         return False, f"突发失败：{result.stderr.strip()[:200]}"
     data = json.loads(result.stdout.strip())
@@ -160,17 +188,33 @@ def check_c3():
     error_log = LOGS / "error.log"
     log_text = error_log.read_text(encoding="utf-8", errors="replace") if error_log.exists() else ""
     refused = log_text.count("Resource temporarily unavailable")
-    too_many_files = log_text.count("too many open files")
+    too_many_files = (log_text.count("too many open files")
+                      + log_text.count("worker_connections are not enough"))
 
     problems = []
     for code in ("502", "500", "504"):
         if counts.get(code):
             problems.append(f"出现 {counts[code]} 个 {code}")
+    non_http = {k: v for k, v in counts.items() if not k.isdigit()}
+    if non_http:
+        problems.append(f"有请求没拿到 HTTP 响应（没消化完）：{non_http}")
+    elapsed = data.get("elapsed", 0)
+    if elapsed > CONSUME_WINDOW:
+        problems.append(f"消化耗时 {elapsed}s 超过 {CONSUME_WINDOW}s")
+
+    # 模型预测 vs 实测：模型是 ceil(N/W) × S，偏差超容差说明模型或配置有问题
+    workers = int(PROD_ENV["UWSGI_PROCESSES"])
+    predicted = -(-BURST // workers) * ORIGIN_DELAY
+    deviation = abs(elapsed - predicted) / predicted if predicted else 0
+    if deviation > TOLERANCE:
+        problems.append(f"实测 {elapsed}s 与模型预测 {predicted}s 偏差 "
+                        f"{deviation:.1%} > {TOLERANCE:.0%}")
     if refused:
         problems.append(f"nginx 日志有 {refused} 次队列满拒绝（failed (11)）")
     if too_many_files:
-        problems.append(f"nginx 日志有 {too_many_files} 次 too many open files")
-    detail = (f"突发 {data['total']} 并发、观察 {OBSERVE}s → {counts}；"
+        problems.append(f"nginx 日志有 {too_many_files} 次 fd/连接槽位耗尽")
+    detail = (f"突发 {data['total']} 并发、上游每请求 {ORIGIN_DELAY}s → {counts}，"
+              f"耗时 {elapsed}s（模型预测 {predicted}s，偏差 {deviation:.1%}）；"
               f"nginx 日志：failed(11)={refused}、too many open files={too_many_files}")
     return not problems, detail + ("；问题：" + "；".join(problems) if problems else "")
 
@@ -179,6 +223,8 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--image", default="", help="现成镜像；留空则 docker build 本仓库")
     parser.add_argument("--keep", action="store_true", help="失败时保留容器")
+    parser.add_argument("--negative-control", choices=NEGATIVE_CONTROLS, default="",
+                        help="反向对照：故意改坏一处配置，C3 必须红；不红说明这条测试无效")
     args = parser.parse_args()
 
     if not shutil.which("docker"):
@@ -196,9 +242,15 @@ def main() -> int:
 
     certs = certs_dir()
     LOGS.mkdir(parents=True, exist_ok=True)
+    fixtures, listen, nofile = FIXTURES, "", "16384"
+    if args.negative_control:
+        fixtures = broken_fixtures(args.negative_control, certs)
+        if args.negative_control == "listen":
+            listen = "100"
     try:
         make_certs(certs)
-        cid = start_container(image, certs, LOGS)
+        cid = start_container(image, certs, LOGS, fixtures=fixtures,
+                              listen=listen, nofile=nofile)
         print(f"容器 {cid} 已起，镜像 {image}，env {PROD_ENV}")
         mounted = run(["docker", "exec", NAME, "sh", "-c",
                        "ls /certs/ca.pem /certs/server.pem /fixtures/origin.py"])
@@ -209,11 +261,18 @@ def main() -> int:
             return 1
         failures = []
         for name, check in (("C1 大响应头不吞状态码", check_c1),
-                            ("C3 1000 并发 300s 内无 502/500/504", check_c3)):
+                            ("C3 1000 并发：5min 无 502/500/504，10min 全部消化", check_c3)):
             ok, detail = check()
             print(f"  {'OK ' if ok else 'FAIL'} {name}：{detail}")
             if not ok:
                 failures.append(name)
+        if args.negative_control:
+            if failures:
+                print(f"NEGATIVE_CONTROL: {args.negative_control} 如期变红 → 这条测试有效")
+                return 0
+            print(f"NEGATIVE_CONTROL: {args.negative_control} 改坏后仍然全绿 → "
+                  f"这条测试无效，不能当证据用")
+            return 1
         if failures:
             print("CONTAINER_RESULT: violation → " + "；".join(failures))
             return 1

@@ -13,11 +13,13 @@
 
 # Standard Library
 import http.server
+import os
 import ssl
 import sys
 import time
 
 BIG_COOKIE = "x" * 4000
+DELAY = float(os.environ.get("ORIGIN_DELAY", "15"))
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -44,7 +46,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
 
         if host == "raw.githubusercontent.com":
-            time.sleep(600)  # 保持连接、不响应：占住 worker（观察窗口 300s 内不释放）
+            # 慢但有限：到点必须响应，否则「无 502/500/504」会被"永不回答"空过
+            time.sleep(DELAY)
+            body = b"slow-ok"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
 
         body = b"Not Found"

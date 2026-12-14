@@ -10,6 +10,7 @@
 import json
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -20,6 +21,7 @@ timeout = float(sys.argv[3])
 results = []
 lock = threading.Lock()
 barrier = threading.Barrier(concurrency)
+started = time.monotonic()
 
 
 def one():
@@ -46,4 +48,5 @@ counts = {}
 for status in results:
     key = str(status)
     counts[key] = counts.get(key, 0) + 1
-print(json.dumps({"total": len(results), "counts": counts}))
+print(json.dumps({"total": len(results), "counts": counts,
+                  "elapsed": round(time.monotonic() - started, 1)}))

@@ -33,6 +33,8 @@
 # Standard Library
 import argparse
 import logging
+import os
+import pathlib
 import re
 import socket
 import subprocess
@@ -77,7 +79,8 @@ FAILURE_KINDS = ("ConnectionError", "ReadTimeout")
 TOKEN = "token=abc123"
 TOKEN_VALUE = "abc123"
 
-PROPERTIES = ("P-04.1", "P-04.2", "P-09.1", "P-09.2", "P-12.1")
+PROPERTIES = ("P-04.1", "P-04.2", "P-09.1", "P-09.2", "P-12.1",
+             "P-DEP.1", "P-DEP.2", "P-DEP.3")
 
 
 class _ImportTimeResponse:
@@ -102,7 +105,7 @@ def _read_spec():
     text = SPECS.read_text(encoding="utf-8")
     modeled = re.search(r"^- 被建模文件：`([^`]+)`", text, re.MULTILINE)
     blob = re.search(r"^- blob：`([0-9a-f]{40})`", text, re.MULTILINE)
-    declared = tuple(re.findall(r"^## (P-\d+\.\d+)\s", text, re.MULTILINE))
+    declared = tuple(re.findall(r"^## (P-(?:\d+|DEP)\.\d+)\s", text, re.MULTILINE))
     if not modeled or not blob:
         print("FORMAL_RESULT: config-error（formal/specs.md 缺 被建模文件 或 blob 行）")
         raise SystemExit(3)
@@ -151,6 +154,69 @@ def _combos():
             for size in BODIES:
                 headers["Content-Length"] = str(size)
                 yield status, dict(headers), b"x" * size
+
+
+def _deployment_config():
+    """从仓库 fixture 里读部署参数，不写死：模型要跟着配置走。"""
+    sys.path.insert(0, str(REPO / "scripts"))
+    import container_check
+
+    conf = (REPO / "tests" / "integration" / "nginx.prod.conf").read_text(encoding="utf-8")
+    read_timeout = re.search(r"uwsgi_read_timeout\s+(\d+)s", conf)
+    somaxconn = os.environ.get("SOMAXCONN")
+    if somaxconn is None:
+        somaxconn = pathlib.Path("/proc/sys/net/core/somaxconn").read_text().strip()
+    return {
+        "workers": int(container_check.PROD_ENV["UWSGI_PROCESSES"]),
+        "listen": int(container_check.PROD_ENV["UWSGI_LISTEN"]),
+        "requests": container_check.BURST,
+        "delay": container_check.ORIGIN_DELAY,
+        "consume_window": container_check.CONSUME_WINDOW,
+        "read_timeout": int(read_timeout.group(1)) if read_timeout else 60,
+        "somaxconn": int(somaxconn),
+    }
+
+
+def _capacity(cfg, delay):
+    """给定上游单请求耗时，返回 (有效 backlog, 最大排队等待, 排空时间)。"""
+    batches = -(-cfg["requests"] // cfg["workers"])  # ceil
+    return (min(cfg["listen"], cfg["somaxconn"]),
+            batches * delay,
+            batches * delay)
+
+
+def _check_deployment(first, counts):
+    """部署容量模型：把 spec 变成配置上的可判定断言，并枚举上游耗时给出边界。"""
+    cfg = _deployment_config()
+    effective_backlog, max_wait, drain = _capacity(cfg, cfg["delay"])
+
+    problems = []
+    if effective_backlog < cfg["requests"]:
+        problems.append(f"有效 backlog {effective_backlog} < 请求数 {cfg['requests']}"
+                        f"（UWSGI_LISTEN={cfg['listen']}，somaxconn={cfg['somaxconn']}）")
+    if cfg["read_timeout"] < max_wait:
+        problems.append(f"uwsgi_read_timeout {cfg['read_timeout']}s < 最大排队等待 {max_wait}s")
+    if drain > cfg["consume_window"]:
+        problems.append(f"排空 {drain}s > 窗口 {cfg['consume_window']}s")
+
+    for name, bad in (("P-DEP.1", problems[0:1] if effective_backlog < cfg["requests"] else []),
+                      ("P-DEP.2", [p for p in problems if "read_timeout" in p]),
+                      ("P-DEP.3", [p for p in problems if "排空" in p])):
+        if bad:
+            counts[name] += 1
+            first.setdefault(name, "；".join(bad))
+
+    # 枚举上游耗时，给出「spec 还能成立的最大 T」——这才是可宣布的容量边界
+    ok_delays = [d for d in range(1, 31)
+                 if min(cfg["listen"], cfg["somaxconn"]) >= cfg["requests"]
+                 and _capacity(cfg, d)[1] <= cfg["read_timeout"]
+                 and _capacity(cfg, d)[2] <= cfg["consume_window"]]
+    print(f"  部署容量：N={cfg['requests']} W={cfg['workers']} backlog={effective_backlog} "
+          f"read_timeout={cfg['read_timeout']}s 窗口={cfg['consume_window']}s")
+    print(f"  配置点 T={cfg['delay']}s：最大排队等待 {max_wait}s、排空 {drain}s")
+    print(f"  spec 成立的上游耗时范围：T ∈ [{ok_delays[0] if ok_delays else '-'},"
+          f"{ok_delays[-1] if ok_delays else '-'}] 秒"
+          f"（超出就要加 worker 或放宽窗口）")
 
 
 def _start_silent_listener():
@@ -291,6 +357,8 @@ def main() -> int:
         thread.join(timeout=5)
         silent.close()
         requests.request = original_request
+
+    _check_deployment(first, counts)
 
     elapsed = time.monotonic() - started
     for name in PROPERTIES:
