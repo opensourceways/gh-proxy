@@ -58,6 +58,23 @@ jobs:
       - name: Formal check
         run: python scripts/formal_check.py
 
+  container:
+    name: 容器级集成测试（生产 nginx.conf + env）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Build image
+        run: docker build -t gh-proxy:ci .
+
+      # C1 大响应头不吞状态码（#2478 回归）；C2 listen 队列满 → 502
+      - name: Container check
+        run: python scripts/container_check.py --image gh-proxy:ci
+
   online:
     name: 在线层（自起服务 + 真实上游）
     # 按需：跟着 PR 走；上游抖动导致的红，重跑确认后再判断

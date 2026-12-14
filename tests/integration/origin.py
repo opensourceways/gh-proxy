@@ -44,7 +44,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
 
         if host == "raw.githubusercontent.com":
-            time.sleep(600)  # 永不响应：占住 worker
+            time.sleep(15)  # 突发窗口内不响应：占住 worker；之后释放，避免容器长期满载
             return
 
         body = b"Not Found"

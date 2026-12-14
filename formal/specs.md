@@ -191,8 +191,19 @@ maintainer 签下的是**一条**性质，编号 **P-透传.1**，表述原文�
 
 listen 队列满（nginx `connect()` 拿到 `EAGAIN` → 502）、worker 全忙超过
 `uwsgi_read_timeout` → 504、响应头超过 `uwsgi_buffer_size` → nginx 自己 502，
-都需要 nginx + uWSGI 进程，Flask 层观察不到。这一层**目前没有看护**：容器级 harness（本仓库镜像 + 生产 nginx.conf + 生产 env）尚未实现，
-`app/` 的 Flask 层也观察不到它。这是当前守护的已知缺口，不是"不适用"。
+都需要 nginx + uWSGI 进程，Flask 层观察不到。这一层由容器级集成测试看护：`.github/workflows/test.yaml` 的 `container` job
+（`docker build` 本仓库镜像 + `scripts/container_check.py`），覆盖项与生产一致——
+`tests/integration/nginx.prod.conf` 与 `UWSGI_PROCESSES=32` / `CHEAPER=16` /
+`CHEAPER_INITIAL=16`，假上游 `tests/integration/origin.py` 让容器不需要真实出网。
+
+两条断言（2026-12-14 本地实跑通过，用生产镜像）：
+
+| 编号 | 断言 | 实跑 |
+|---|---|---|
+| C1 | 上游 404 + 约 5.5KB 响应头必须原样到客户端（#2478 回归） | 客户端 404，上游 19 个响应头 |
+| C2 | listen 队列满 → nginx 502，且日志有 `connect() ... failed (11)` | 突发 200 并发：83 个 502、0 个 200，日志 83 次 |
+
+仍测不到：ingress / ELB / WAF、节点 sysctl、真实上游网络。
 
 ---
 
