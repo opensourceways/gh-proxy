@@ -171,7 +171,9 @@ def _exc_chain(e):
         seen.add(id(e))
         yield e
         args = getattr(e, 'args', ())
-        nxt = args[0] if args and isinstance(args[0], BaseException) else None
+        # urllib3 的 ProtocolError 形如 ('Connection aborted.', ConnectionResetError(104))，
+        # 真正的错误在 args[1]，所以要遍历全部 args 而不只看第一个。
+        nxt = next((a for a in args if isinstance(a, BaseException)), None)
         e = nxt or e.__cause__ or e.__context__
 
 

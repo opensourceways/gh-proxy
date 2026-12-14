@@ -13,6 +13,7 @@ from contextlib import redirect_stdout
 
 import requests
 from urllib3.exceptions import ProtocolError
+from urllib3.exceptions import ProtocolError
 
 
 class _FakeAsset(object):
@@ -198,6 +199,14 @@ class ObservabilityTest(unittest.TestCase):
         # 响应头没收到，就不能有 ttfb
         self.assertNotIn('ttfb_ms', recs[0]['phases'])
         self.assertIsNotNone(recs[0]['waited_ms'])
+
+    def test_urllib3_multi_arg_wrapper_keeps_errno(self):
+        # urllib3 2.x 把真正的错误放在 args[1]：
+        # ProtocolError('Connection aborted.', ConnectionResetError(104, ...))
+        proto = ProtocolError('Connection aborted.', ConnectionResetError(104, 'Connection reset by peer'))
+        errno, detail = main._exc_errno(requests.ConnectionError(proto))
+        self.assertEqual(errno, 104)
+        self.assertIn('reset', detail)
 
     def test_dns_error_is_classified_by_errno(self):
         def raise_dns(**kwargs):
