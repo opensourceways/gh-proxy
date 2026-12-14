@@ -42,7 +42,7 @@ PROD_ENV = {
     # 2000 并发不能被队列拒绝：backlog 必须 ≥ 2000（还需 net.core.somaxconn ≥ 2048）
     "UWSGI_LISTEN": "2048",
 }
-# spec：1000 并发；5 分钟内不许 502/500/504；10 分钟内 1000 个必须全部消化完
+# spec：2000 并发；5 分钟内不许 502/500/504；10 分钟内 2000 个必须全部消化完
 CPU_LIMIT = "2"      # 与生产 Pod 的 CPU limit 一致
 TOLERANCE = 0.15     # 实测排空时间与模型预测的允许偏差
 BURST = 2000
@@ -174,7 +174,7 @@ def check_c1():
 
 
 def check_c3(client_timeout=None):
-    """spec：5 分钟内无 502/500/504；10 分钟内 1000 个全部消化完。"""
+    """spec：5 分钟内无 502/500/504；10 分钟内 2000 个全部消化完。"""
     url = "http://127.0.0.1:80/https://raw.githubusercontent.com/octocat/Hello-World/master/README"
     timeout = client_timeout or CLIENT_TIMEOUT
     result = run(["docker", "exec", NAME, "python3", "/fixtures/burst.py",
