@@ -102,7 +102,7 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
 
 | 环节 | 为什么必须人 | 谁 |
 |---|---|---|
-| 选性质 | 无 oracle：违反后果多重只能人判断 | 领域负责人 |
+| 选性质 | 无 oracle（见 §4）：违反后果多重只能人判断 | 领域负责人 |
 | 签规约 | 担责：性质写错，后面全错 | 领域负责人 |
 | 审模型 | 目前没有自动保真检查 | 验证审查者 |
 | 审修复、批豁免 | 签字放行的责任与权限 | 领域负责人 / 值班 |
@@ -143,6 +143,24 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
 - **判据**：可以执行、能给出结论的东西。本仓库只有三种：用例、模型、改坏。
 - **界限**：模型覆盖的执行范围（哪些输入、几步交错、只建模哪些状态）。
 - **结论三态**：反例 / 界限内通过 / 无结论。
+- **oracle（测试准则）**：判断"这次输出对不对"的依据。原文定义：
+  "a test oracle (or just oracle) is a provider of information that describes correct
+  output based on the input of a test case. Testing with an oracle involves comparing
+  actual results of the system under test (SUT) with the expected results as provided
+  by the oracle."
+  （[Test oracle](https://en.wikipedia.org/wiki/Test_oracle)，2026-12-14 访问；
+  页面页脚声明文本按 CC BY-SA 4.0 发布。该页把"给定输入该输出什么"称为 oracle problem，
+  并写明 "A human can act as a test oracle."，即人也可以充当 oracle。）
+
+  本设计里三种环节的 oracle 状况：
+
+  | 环节 | oracle | 说明 |
+  |---|---|---|
+  | 一条用例 | 有 | 期望结果就是 oracle，例如 `tests/test_proxy.py::test_proxy_redirects_when_content_length_exceeds_limit` 断言 302 与 `Location` |
+  | 一个模型 | 有 | 规约（`formal/specs.md` 的性质）就是它的 oracle；规约写错，验证器证明的是错的东西 |
+  | 选哪些性质值得建模 | **无** | 没有机器能回答"「并发上限」与「连接复用」哪个更值得"或"这种违反后果能否接受"；只能人当 oracle（2.5、D5） |
+
+  推论：选性质这一步没有可计算的期望答案，因此不能由 agent 起草了事（D5）。
 
 ---
 
@@ -227,7 +245,7 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
   hooks 双跑），本仓库没有对应事实，不能平移。可用的现成素材是 22 条意图的「为什么」栏
   ——`test_every_intent_explains_why` 已要求它写出不保证的后果。
 - **代价**：第一个 PR 无法开工，直到有人签下入选标准与第一批性质。
-- **备选**：由 agent 起草一批候选性质。不采纳：选性质是人的职责（2.5），且无 oracle。
+- **备选**：由 agent 起草一批候选性质。不采纳：选性质是人的职责（2.5），且这一步无 oracle（§4）——没有可计算的期望答案可供比对。
 - **我的判断**。
 
 ### D6 假设与界限是结论的一部分
