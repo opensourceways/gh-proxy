@@ -214,7 +214,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 | 在线层 | `tests/test_online.py`（3 条） | 真实上游下的行为是否与离线一致 |
 
 实跑（2026-12-14）：`pytest -m 'not integration and not online'` 49 passed（其中元测试 10 条）、
-`mutation_check` 10 行通过、`formal` bounded-pass 2922 组合；性质 34 条（31 条有用例声明 +
+`mutation_check` 10 行通过、`formal` bounded-pass 5802 组合；性质 34 条（31 条有用例声明 +
 3 条部署）/ 用例 29 条。
 
 缺的一层：**没有任何东西去搜索"人还没想到的违反"，也没有任何东西在代码改动后

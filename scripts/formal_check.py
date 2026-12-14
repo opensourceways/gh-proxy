@@ -6,7 +6,7 @@
 
 规约在 `doc/specs.md`（声明式输入），模型在 `formal/`：
 
-- `formal/passthrough.py`：透传族，9 状态码 × 64 头子集 × 5 种 body = 2880 组合，另加 6 个客户端变体；
+- `formal/passthrough.py`：透传族，9 状态码 × 64 头子集 × 5 种 body = 5760 组合，另加 6 个客户端变体；
 - `formal/unreachable.py`：上游不可达族，2 × 3 × 2 × 3 = 36 组合；
 - `formal/capacity.py`：C 部署容量模型，排队算术。
 

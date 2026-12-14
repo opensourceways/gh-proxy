@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""透传族：9 状态码 × 64 头子集 × 5 种 body = 2880 组合，另加 6 个客户端变体。
+"""透传族：9 状态码 × 128 头子集 × 5 种 body = 5760 组合，另加 6 个客户端变体。
 
 性质（规约 `doc/specs.md` 的 S1-01 … S1-04）：
 
@@ -26,6 +26,7 @@ OPTIONAL_HEADERS = {
     "ETag": '"abc123"',
     "Cache-Control": "no-cache",
     "WWW-Authenticate": 'Basic realm="GitHub"',
+    "Content-Encoding": "gzip",
 }
 BODIES = (0, 1, 8, 4096, 65536)
 CLIENT_HEADERS = {
@@ -140,10 +141,12 @@ def run(harness, result, started, deadline):
         if resp.status_code != status:
             result.violate("S1-02", f"{combo} → 客户端拿到 {resp.status_code}")
 
-        if resp.content != body:
+        # 比原始字节：客户端库会按 Content-Encoding 透明解压，resp.content 不是代理实际发出的字节
+        raw = resp.raw.read(decode_content=False)
+        if raw != body:
             result.violate("S1-03",
-                           f"{combo} → 客户端拿到 {len(resp.content)}B，"
-                           f"前 16 字节 {resp.content[:16]!r}")
+                           f"{combo} → 客户端拿到 {len(raw)}B，"
+                           f"前 16 字节 {raw[:16]!r}")
 
         _check_response_headers(result, resp, headers, combo)
         resp.close()
