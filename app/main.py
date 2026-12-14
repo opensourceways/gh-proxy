@@ -189,7 +189,7 @@ def proxy(u, allow_redirects=False):
         return Response(generate(), headers=headers, status=r.status_code)
     except Exception as e:
         # 不把 str(e) 回给客户端：requests 的异常文本包含上游 URL 的 path 与 query，
-        # 客户端带来的凭据（token）会被回显进 500 body（INT-17，P-12.1 抓到）。
+        # 客户端带来的凭据（token）会被回显进 500 body（S2-09 抓到）。
         # 只把异常类型写进 stderr，供 uWSGI 日志定位。
         sys.stderr.write('[gh-proxy] upstream failure: %s\n' % type(e).__name__)
         headers['content-type'] = 'text/html; charset=UTF-8'

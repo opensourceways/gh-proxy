@@ -94,7 +94,7 @@
 
 - 模型：`formal/passthrough.py`
 - 被建模文件：`app/main.py`
-- blob：`2b269845539a7e9e30fe10c87fe26c31d50c753e`
+- blob：`981a40fe6823f2791f4b9c5bad24dc29b5c2cde9`
 - 界限：上游状态码 ∈ {200, 206, 301, 302, 401, 403, 404, 500, 502}（9 种）
   × 上游头子集 ⊆ {`Content-Type`, `Set-Cookie`, `X-From`, `ETag`, `Cache-Control`,
   `WWW-Authenticate`}（2⁶ = 64 种）× 上游 body 长度 ∈ {0, 1, 8, 4096, 65536}（5 种）

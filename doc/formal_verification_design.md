@@ -149,28 +149,6 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 2. 新增行为 → 写用例并在上方标 `# 性质：S1-01 <一句话>`；需要模型就在 `doc/specs.md` 补四段；
 3. 改性质编号或那一句描述 → 同步所有声明它的用例；改坏登记行按性质号引用。
 
-### 2.7 能力地图与判据现状
-
-旧 `doc/scenario_model.md` 的 C1–C9 能力地图并入此处；场景级 S 编号与旧用例矩阵已删。
-用例挂**性质**（上方标 `# 性质：S1-01 <一句话>`）；有模型的性质在 `doc/specs.md` 写四段，
-单点性质只写用例上方那一行。意图台账 `doc/intents.md` 已删除：它记的「为什么 / 来源 / 状态」
-没有判据在守，性质编号也不再回指它。
-
-| 能力 | 性质 | 现有判据 |
-|---|---|---|
-| C1 URL 识别 | S2-01、S2-02、S2-03 | 用例；无改坏行 |
-| C2 访问控制（白 → 黑 → pass） | S2-04、S2-05、S2-06、S2-07 | 用例；改坏行 S2-04、S2-05 |
-| C3 代理语义（透传、query、剥 Host） | S1-01、S1-02、S1-05、S1-03、S1-04、S1-11、S1-20、S1-21 | 用例；改坏行 S1-01、S1-20、S1-21；**模型 S1-01、S1-02、S1-03、S1-04** |
-| C4 重定向（jsDelivr、大小上限、Location） | S1-06、S1-07、S1-08、S1-09、S1-10 | 用例；改坏行 S1-06、S1-08、S1-10 |
-| C5 失败兜底 | S1-15、S1-16、S2-09 | 用例；改坏行 S2-09；**模型 S2-09** |
-| C6 首页与静态 | S1-12、S1-13、S1-14 | 用例；无改坏行 |
-| C7 并发与 worker 饱和 | S3-01、S3-02、S3-03（部署层） | 容器验收 + 容量模型；`tests/integration/test_queue_limit.py` 默认 skip、CI 不跑 |
-| C8 安全（证书、凭据） | S2-08（证书）；凭据只有 S2-09 的响应体一侧 | 证书：用例 + 改坏行；**凭据日志侧无判据** |
-| C9 性能（占用有上界） | S1-22（流式）；超时 / 并发上限 / 连接复用 / 断开释放没有性质 | S1-22 有用例 + 改坏行；其余未修、无判据（来源 backlog#3376） |
-
-要守的三条 spec 及其性质清单、判据现状与缺口，以 `doc/specs.md` 的顶层表为准
-（S1 代理语义与等价性 / S2 白名单、证书校验、凭据不外泄 / S3 10 QPS）；本节只保留能力视角的分组。
-
 ---
 
 ## 3. 非目标
@@ -407,7 +385,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 | `scripts/intent_matrix.py` | 意图 ↔ 用例矩阵 | **已删**（追溯改由用例上方的性质声明承担） |
 | `.agents/skills/intent-case-review/` | 语义评审 skill | **已删**（它的步骤依赖已删除的意图台账） |
 | `doc/meta_test.md` | 判据规则（四道关） | 已改（修过期描述、删旧场景引用） |
-| `doc/scenario_model.md`、`doc/test_case_design.md`、`doc/regression_scenarios.md` | 旧 CAP/SC 分层与 REG 表，已被意图 + 性质取代 | **已删**（能力地图并入 §2.7） |
+| `doc/scenario_model.md`、`doc/test_case_design.md`、`doc/regression_scenarios.md` | 旧 CAP/SC 分层与 REG 表 | **已删** |
 | `doc/specs.md` | 性质（声明式输入），四段式（D2、D6）；按 **P 编号 + 族**分节 | **已落地 8 条**（A 5 条 + C 3 条） |
 | `formal/` | 模型代码：`passthrough.py`（A1）、`unreachable.py`（A2）、`capacity.py`（C）、`spec.py`（读规约 + STALE）、`runtime.py`（起服务与记账） | **已落地** |
 | `scripts/formal_check.py` | 入口（CLI）：读规约 → STALE → 跑三个模型 → 退出码 0 / 1 / 2 / 3 / 4（D4、D9） | **已落地** |
