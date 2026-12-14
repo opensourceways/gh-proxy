@@ -351,10 +351,11 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
 | 文件 | 动作 | 本 PR 状态 |
 |---|---|---|
 | `doc/intents.md` | 不改原文与状态枚举（D2、D8） | 未动 |
-| `formal/specs.md` | 按 INT 编号分节，四段式（D2、D6） | **已落地 4 条**（透传不变式） |
-| `scripts/formal_check.py` | 三态输出、STALE 检测（D4、D9） | **已落地**（有界枚举，无外部工具） |
+| `formal/specs.md` | 性质与模型，四段式（D2、D6）；实际按 **P 编号 + 族**分节，不是 INT 编号 | **已落地 8 条**（A 5 条 + C 3 条） |
+| `scripts/formal_check.py` | 三态输出、STALE 检测（D4、D9）；**模型就在这个脚本里**（枚举 + 排队算术），不在 `formal/<工具相关>` | **已落地** |
 | `.github/workflows/test.yaml` | 新增 formal job（D9） | **已落地** |
-| `formal/<工具相关>` | 验证工具与模型（D5，工具待定） | 未做（当前用枚举代替） |
+| `formal/<工具相关>` | 外部验证工具（D5，工具待定） | 未做（当前用枚举与算术代替） |
+| `tests/integration/ACCEPTANCE.md` | 部署层集成验收标准（不属于五步工作流） | **已落地**（2000 并发 spec + 配置 + 实测 + 反控） |
 | `Makefile` | 新增 `formal-check`（D9）；本仓库当前没有 Makefile | 未做 |
 | `scripts/intent_matrix.py` | 主语换成性质（D9，随 D1） | 未做 |
 | `tests/test_doc_traceability.py` | 五向追溯（D9） | 未做（已加 CI 接线守卫覆盖 formal 步骤） |
@@ -396,3 +397,6 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
    需要人定。当前实现按 D4（退出 0 + 告警）。
 5. **结论是否写回 `formal/specs.md`**：D4 说写回；当前实现只打印不写回
    （写回会在 CI 里产生工作区改动）。需要人定。
+6. **STALE 只覆盖 A1**：C（容量模型）读的 `tests/integration/*.conf` 与
+   `scripts/container_check.py` 的常量没有 blob，改了它们 `formal` 不会红。
+   要覆盖就得给这几个文件也记 blob（代价：每次调配置都要重记）。需要人定。
