@@ -121,9 +121,11 @@
 ## INT-12 拿不到上游响应时由代理返回错误
 - 维度：功能
 - 在哪：F6，`proxy()` 的 `except Exception`
-- 要保证：`requests` 抛异常时返回 500 + `server error <msg>`，不抛栈、不伪装成 200
+- 要保证：`requests` 抛异常时返回 500 + `server error`，body 不含异常文本，
+  异常类型记入 stderr；不抛栈、不伪装成 200
 - 为什么：抛栈会被 nginx 记成 upstream 错误、客户端拿到无法解释的断连；返回 200 会让
-  客户端把被截断的 body 当成成功
+  客户端把被截断的 body 当成成功；而 `str(e)` 含上游 URL 的 path 与 query，
+  回显会把客户端带来的 token 写进响应体（INT-17，P-12.1 的反例）
 - 来源：https://github.com/opensourceways/gh-proxy/issues/2
 - 状态：通过
 - 待定：语义上 502（Bad Gateway）更准确，改成 502 属对外行为变更，需要单独评估
@@ -172,7 +174,12 @@
 - 为什么：README 文档化了 `https://user:TOKEN@ghproxy.com/...` 的用法，凭据进了日志就会被采集进日志系统长期留存，泄露后只能轮换 token
 - 来源：上游 README 的私有仓库用法
 - 状态：未修
-- 待定：当前分支没有访问日志；异常分支会把 `str(e)` 回给客户端，是否改属对外行为变更，见 INT-12 的待定项
+- 待定（2026-12-14 更新）：
+  - 响应体一侧**已修**：INT-12 的兜底分支不再回显 `str(e)`，P-12.1 由 violation 转绿；
+  - 日志一侧**未修**：镜像主配置 `log_format main` 含 `"$request"`、
+    `access_log /var/log/nginx/access.log main;`，query 里的 token 会进访问日志。
+    部署只覆盖 `conf.d/nginx.conf`，不覆盖主配置；生产是否另作覆盖本次未核实。
+    要修需改 nginx 日志格式（部署侧），不在 `app/`。
 
 ## INT-18 回源占用有上界（超时 + 速率下限）
 - 维度：性能

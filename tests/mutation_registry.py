@@ -27,8 +27,8 @@ ROWS = [
     },
     {
         "intent": "INT-12",
-        "clause": "`requests` 抛异常时返回 500 + `server error <msg>`",
-        "find": "        return Response('server error ' + str(e), status=500, headers=headers)",
+        "clause": "`requests` 抛异常时返回 500 + `server error`",
+        "find": "        return Response('server error', status=500, headers=headers)",
         "replace": "        raise",
         "why_no_unit": "兜底分支由 requests 抛异常触发，入口层才能同时断言状态码与 body",
         "must_fail": "tests/test_proxy.py::test_upstream_error_becomes_500_with_message",

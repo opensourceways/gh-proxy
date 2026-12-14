@@ -147,14 +147,17 @@ def test_external_location_is_followed_once(client, gh, upstream):
 # 意图：12
 def test_upstream_error_becomes_500_with_message(client, gh, monkeypatch):
     def boom(**kwargs):
-        raise RuntimeError("upstream down")
+        raise RuntimeError("upstream down token=abc123")
 
     monkeypatch.setattr(ghproxy.requests, "request", boom)
 
     resp = client.get("/github.com/octocat/Hello-World/archive/master.zip")
 
     assert resp.status_code == 500
-    assert b"server error upstream down" in resp.data
+    assert resp.data == b"server error"
+    # 异常文本含上游 URL 的 path/query，回显会把客户端凭据写进响应体（INT-17）
+    assert b"token=abc123" not in resp.data
+    assert b"upstream down" not in resp.data
 
 
 # 意图：11

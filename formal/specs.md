@@ -38,7 +38,7 @@ maintainer 签下的是**一条**性质，编号 **P-透传.1**，表述原文�
 
 - 模型：`scripts/formal_check.py`（有界枚举，不是定理证明；工具仍待定，见设计 D5）
 - 被建模文件：`app/main.py`
-- blob：`8747290c77fbd714028bb9163263b2139d3bdcfc`
+- blob：`2b269845539a7e9e30fe10c87fe26c31d50c753e`
 - 界限：上游状态码 ∈ {200, 206, 301, 302, 401, 403, 404, 500, 502}（9 种）
   × 上游头子集 ⊆ {`Content-Type`, `Set-Cookie`, `X-From`, `ETag`, `Cache-Control`,
   `WWW-Authenticate`}（2⁶ = 64 种）× 上游 body 长度 ∈ {0, 1, 8, 4096, 65536}（5 种）
