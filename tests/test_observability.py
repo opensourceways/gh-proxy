@@ -12,7 +12,7 @@ import unittest
 from contextlib import redirect_stdout
 
 import requests
-from urllib3.exceptions import ProtocolError
+from http.client import RemoteDisconnected
 from urllib3.exceptions import ProtocolError
 
 
@@ -207,6 +207,17 @@ class ObservabilityTest(unittest.TestCase):
         errno, detail = main._exc_errno(requests.ConnectionError(proto))
         self.assertEqual(errno, 104)
         self.assertIn('reset', detail)
+
+    def test_non_oserror_innermost_still_has_detail(self):
+        # 对端未发响应就关闭连接时，最内层是 urllib3 的 RemoteDisconnected，
+        # 它没有 errno；此时仍要记下类型与描述，否则日志只剩 ConnectionError。
+        proto = ProtocolError(
+            'Connection aborted.',
+            RemoteDisconnected('Remote end closed connection without response'))
+        errno, detail = main._exc_errno(requests.ConnectionError(proto))
+        self.assertIsNone(errno)
+        self.assertIn('RemoteDisconnected', detail)
+        self.assertIn('Remote end closed', detail)
 
     def test_dns_error_is_classified_by_errno(self):
         def raise_dns(**kwargs):
