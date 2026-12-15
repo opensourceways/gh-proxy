@@ -1,20 +1,20 @@
 # -*- coding: utf-8 -*-
-"""跑 TLA+ 模型检测（TLC）：两份配置，一份必须通过、一份必须违反。
+"""跑 TLA+ 模型检测（TLC）：两份配置，各带期望。
 
-    python scripts/tla_check.py
-
-模型：`formal/tla/GhProxyWorkers.tla`（worker 占用与活性）；
+模型：`formal/tla/GhProxyWorkers.tla`（worker 占用与 worker 是否最终释放）。
 状态机怎么被遍历、活性怎么靠找环判定，见该模块头注释。
 
 | 配置 | 建模的行为 | 期望 |
 |---|---|---|
-| `fair.cfg` | 回源有超时（要实现的代理行为） | 活性成立，TLC 报 "No error" |
-| `nolimit.cfg` | 当前 `app/main.py`（回源无超时） | 活性被违反，TLC 给出反例 |
+| `fair.cfg` | 回源有超时（要实现的代理） | 两条性质都成立，TLC 报 "No error" |
+| `nolimit.cfg` | 当前 `app/main.py`（回源无超时） | `WorkerRelease` 必被违反；`AllAnswered` 必须成立 |
 
-第二份跑不出失败，说明模型根本没在检查活性——那比不跑更糟，所以按红处理。
+第二份的 `AllAnswered` 必须成立是这次建模的重点：真实事故里客户端全都拿到了 504，
+不是「请求没有结果」，而是 **worker 被永久占住**。如果 `AllAnswered` 也报违反，
+说明模型把 504 那层又漏了；如果 `WorkerRelease` 没被违反，说明模型没在检查释放——
+两种情况都按红处理。
 
-依赖：JVM（17+）与 `tla2tools.jar`。查找顺序：
-`JAVA` / `JAVA_HOME/bin/java` / PATH 里的 `java`；
+依赖：JVM（17+）与 `tla2tools.jar`。查找顺序：`JAVA` / `JAVA_HOME/bin/java` / PATH 的 `java`；
 `TLA2TOOLS` / `.tla/tla2tools.jar`。找不到按 config-error 退出 4。
 """
 
@@ -28,12 +28,17 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 TLA_DIR = REPO / "formal" / "tla"
 NO_ERROR = "No error has been found"
-VIOLATED = "was violated"
 
-# (配置, 期望, 期望成立的说明)
+# (配置, 必须出现的片段, 不许出现的片段, 说明)
 CASES = (
-    ("fair.cfg", "pass", "回源有超时 → 活性成立"),
-    ("nolimit.cfg", "fail", "回源无超时 → 活性被违反（backlog#3376 的形态）"),
+    ("fair.cfg",
+     (NO_ERROR,),
+     ("was violated", "is violated"),
+     "回源有超时 → AllAnswered 与 WorkerRelease 都成立"),
+    ("nolimit.cfg",
+     ("Temporal property WorkerRelease was violated",),
+     ("AllAnswered was violated", "Invariant Safety is violated"),
+     "回源无超时 → worker 不释放，但客户端仍都拿到 504"),
 )
 
 
@@ -75,23 +80,25 @@ def main() -> int:
         return 4
 
     failures = []
-    for config, expectation, why in CASES:
+    for config, required, forbidden, why in CASES:
         out = run_tlc(java, jar, config)
         text = out.stdout + out.stderr
-        passed = NO_ERROR in text and out.returncode == 0
-        violated = VIOLATED in text
-        if expectation == "pass" and not passed:
-            failures.append(f"{config} 应当通过却失败（{why}）\n{text[-1500:]}")
-        elif expectation == "fail" and not violated:
-            failures.append(f"{config} 应当被违反却通过了——模型没在检查活性（{why}）\n{text[-1500:]}")
+        missing = [needle for needle in required if needle not in text]
+        unexpected = [needle for needle in forbidden if needle in text]
+        if missing or unexpected:
+            detail = []
+            if missing:
+                detail.append(f"缺少「{'、'.join(missing)}」")
+            if unexpected:
+                detail.append(f"不该出现「{'、'.join(unexpected)}」")
+            failures.append(f"{config}：{'；'.join(detail)}（{why}）\n{text[-1500:]}")
         else:
-            verdict = "通过" if expectation == "pass" else "违反（预期）"
-            print(f"OK  {config}  {verdict}：{why}")
+            print(f"OK  {config}  {why}")
 
     if failures:
         print("\n".join("FAIL " + f for f in failures), file=sys.stderr)
         return 1
-    print(f"TLA_RESULT: 两份配置符合预期（{len(CASES)} 份）")
+    print(f"TLA_RESULT: {len(CASES)} 份配置符合预期")
     return 0
 
 

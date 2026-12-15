@@ -14,7 +14,7 @@
 下文标「文章」的地方，引文见
 [reference/formal-verification-getting-started.md](./reference/formal-verification-getting-started.md)。
 
-**本 PR 的范围**：搬设计 + 形式化建模 4 条性质（部署容量 3 条 + 活性 1 条）+ 穷举矩阵 5 条（S1-01…04、S2-09，放在 `tests/`）+ `formal/` 模型代码
+**本 PR 的范围**：搬设计 + 形式化建模 5 条性质（部署容量 3 条 + worker 释放/请求有结果 2 条）+ 穷举矩阵 5 条（S1-01…04、S2-09，放在 `tests/`）+ `formal/` 模型代码
 + CI 的 `formal` job，四种结论（界限内通过 / violation / stale / 无结论）都能实跑。
 S1 / S2-09 是**有界穷举测试**（在 `tests/`，跑 pytest job，不是形式化验证）；
 S3 的容量上界由 **Z3 对 ∀T≥0 证明**（`formal/proof.py`）；
@@ -234,9 +234,9 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 
 粒度问题（可从仓库直接核对）：
 
-- **35 条性质**（S1 22 + S2 9 + S3 3 + S5 1；S4 还没有性质），29 条用例逐条声明它锁的性质；
+- **36 条性质**（S1 22 + S2 9 + S3 3 + S5 2；S4 还没有性质），29 条用例逐条声明它锁的性质；
 - 10 条性质有改坏登记行（每条恰好 1 行）；
-- **4 条性质被形式化建模**（`S3-01`…`S3-03` 用 Z3、`S5-01` 用 TLA+）；另有 5 条**穷举矩阵**
+- **5 条性质被形式化建模**（`S3-01`…`S3-03` 用 Z3、`S5-01`/`S5-02` 用 TLA+）；另有 5 条**穷举矩阵**
   （`S1-01`…`S1-04`、`S2-09`，在 `tests/`，不是形式化验证）；其余 26 条只有单点用例；
 - S4（持续 10 QPS）、nginx 访问日志一侧、并发上限、连接复用、断开释放：
   没有性质也没有用例；S5-01 有模型但**被违反**（当前实现没有回源超时）。
@@ -306,7 +306,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 - **依据**：PR #8 正文写明异步重写会动视图、响应构造与回源客户端，风险是"改完之后悄悄少了
   一条原来成立的行为"；S1-11（上游错误原样透传）有用例但没有改坏行，S1-01 原来只有单点采样。
 - **代价**：4 条性质共用一个模型，模型与 `app/main.py` 的 blob 绑定，代码一改就 stale。
-  （现在被形式化建模的是 4 条：S3-01…03 共用一个容量模型，S5-01 用 TLA+。）
+  （现在被形式化建模的是 5 条：S3-01…03 共用一个容量模型，S5-01/S5-02 用 TLA+。）
 - **备选**：先做纯函数 `check_url` 的接受集合（更便宜）。不采纳：它不在重写要动的面上。
 - **我的判断**（标准与第一批由人签；"为什么先做透传"是我提的，依据如上）。
 
@@ -432,7 +432,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 | `tests/mutation_registry.py` | 不动（D7） | 未动 |
 | `tests/integration/ACCEPTANCE.md` | 部署层集成验收标准（不属于五步工作流） | **已落地** |
 | `formal/proof.py` | S3 的 Z3 证明（∀T≥0 的容量上界） | **已落地**（3 条定理） |
-| `formal/tla/` | S5 的活性模型（TLA+）与两份配置 | **已落地**（`fair.cfg` 通过、`nolimit.cfg` 违反） |
+| `formal/tla/` | S5 的模型（TLA+）：worker 释放与请求有结果，含 nginx 60s 那一层 | **已落地**（`fair.cfg` 通过；`nolimit.cfg` 只违反 S5-01） |
 | `scripts/tla_check.py` | 跑 TLC 并核对两份配置的期望（防模型空转） | **已落地** |
 | `Makefile` | 统一入口；本仓库当前没有 Makefile | 未做（入口见 §2.6） |
 | `.agents/skills/formal-spec-review/` | 新增（D11） | 未做 |
