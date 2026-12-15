@@ -144,7 +144,10 @@ def _jsdelivr_redirect(u, pass_by):
 
 
 def _upstream_url(u, request: Request):
-    url = u + request.url.path.replace("/", "", 1)
+    # Flask 版是 u + request.url.replace(request.base_url, '', 1)，
+    # 而 Werkzeug 的 base_url 含 path、不含 query——所以这里只追加 query。
+    # u 本身已经是完整的上游 URL（含 path）。
+    url = u
     raw_query = request.url.query
     if raw_query:
         url += "?" + raw_query
