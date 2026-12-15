@@ -34,13 +34,13 @@
   <rect x="511" y="160" width="216" height="100" rx="8" fill="#ffffff" stroke="#333333" stroke-width="1.4"/>
   <text x="525" y="186" font-size="13" font-weight="bold" fill="#111111">2 Build</text>
   <text x="525" y="204" font-size="13" font-weight="bold" fill="#111111">Models</text>
-  <text x="525" y="228" font-size="11" fill="#555555">agent：TLA+ / Z3 / Dafny</text>
+  <text x="525" y="228" font-size="11" fill="#555555">agent：Z3（S3 已用）/ TLA+</text>
   <text x="525" y="246" font-size="11" fill="#555555">写清假设与界限</text>
 
   <rect x="752" y="160" width="216" height="100" rx="8" fill="#fff8e1" stroke="#f9a825" stroke-width="2"/>
   <text x="766" y="186" font-size="13" font-weight="bold" fill="#111111">3 Run Formal</text>
   <text x="766" y="204" font-size="13" font-weight="bold" fill="#111111">Verification</text>
-  <text x="766" y="228" font-size="11" fill="#555555">Z3 / TLA+ / Lean / Dafny</text>
+  <text x="766" y="228" font-size="11" fill="#555555">本仓库：Z3 + 有界穷举</text>
   <text x="766" y="246" font-size="11" fill="#555555">本仓库：由 CI 执行</text>
 
   <rect x="993" y="160" width="216" height="100" rx="8" fill="#ffffff" stroke="#333333" stroke-width="1.4"/>
@@ -95,7 +95,7 @@
   <rect x="1180" y="570" width="256" height="50" rx="6" fill="#fff8e1" stroke="#f9a825" stroke-width="1.6"/>
   <text x="1194" y="601" font-size="13" fill="#111111">formal：STALE → 验证器（待定）</text>
 
-  <text x="60" y="650" font-size="12" fill="#555555">formal 内部：先 STALE（blob 哈希比对，不需要验证器），再验证器（工具待定，见设计 D5）。</text>
+  <text x="60" y="650" font-size="12" fill="#555555">formal 内部：先 STALE（blob 哈希比对），再有界穷举（S1 / S2-09）与 Z3 证明（S3）。</text>
   <text x="60" y="670" font-size="12" fill="#555555">绿/红覆盖四个 job 的全部判据；formal 从「调查」变成「维护」，靠的是这一步每次重跑。</text>
 
   <line x1="310" y1="680" x2="310" y2="706" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
@@ -124,6 +124,6 @@
   <text x="1216" y="816" font-size="12" fill="#555555">owner + 期限，进可查清单</text>
 
   <text x="40" y="890" font-size="12" fill="#666666">实线＝正常流　虚线＝回边或人工介入　红色＝拦截　绿色＝放行</text>
-  <text x="40" y="912" font-size="12" fill="#666666">界限示例：待第一批性质确定后填写（设计 D5：入选标准与工具未定）。</text>
+  <text x="40" y="912" font-size="12" fill="#666666">界限示例：S1 5760 组合 + 6 客户端变体；S2-09 36 组合；S3 对 ∀T≥0 证明。</text>
   <text x="40" y="934" font-size="12" fill="#666666">无结论 ≠ 通过：没跑完（超时 / 状态空间 / unknown）一律按红处理。</text>
 </svg>

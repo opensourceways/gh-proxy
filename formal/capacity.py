@@ -86,6 +86,9 @@ def run(result):
           f"{ok_delays[-1] if ok_delays else '-'}] 秒"
           f"（超出就要加 worker 或放宽窗口）")
 
+    from . import proof
+    proof.run(result, cfg)
+
     prod = deployment_config(PROD_SOMAXCONN)
     prod_backlog, prod_wait, prod_drain, prod_ok = _describe(prod)
     verdict = "成立" if prod_backlog >= prod["requests"] else "**不成立**"

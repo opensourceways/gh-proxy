@@ -16,8 +16,9 @@
 
 **本 PR 的范围**：搬设计 + 8 条有模型的性质（应用层 5 条 + 部署容量 3 条）+ `formal/` 模型代码
 + CI 的 `formal` job，四种结论（界限内通过 / violation / stale / 无结论）都能实跑。
-入选标准与第一批性质由 maintainer 于 2026-12-14 签下（D5）；验证工具仍未定，
-当前实现是有界穷举。预埋退化的敏感度验证已实跑（`doc/specs.md` 附录）；D12 的
+S1 / S2-09 是有界穷举；S3 的容量上界由 **Z3 对 ∀T≥0 证明**（`formal/proof.py`）。
+入选标准与第一批性质由 maintainer 于 2026-12-14 签下（D5）。S1 / S2-09 直接跑真实代码
+（有界穷举）；S3 的容量上界用 Z3 证明。预埋退化的敏感度验证已实跑（`doc/specs.md` 附录）；D12 的
 「模型红、用例绿」现场验收仍未发生。`app/` 只改过一处注释。
 
 ---
@@ -42,8 +43,8 @@
 | 步 | 谁做 | 产物 | 本仓库对应 |
 |---|---|---|---|
 | 1 Generate Specifications | agent 起草，人给目标 | 性质 + 条件 + 假设 | `doc/specs.md`（有模型的性质）+ 用例上方的 `# 性质：S1-01` 声明（D1、D2） |
-| 2 Build Models | agent | 模型 + 界限 | `scripts/formal_check.py`（有界枚举；验证工具仍未定） |
-| 3 Run Formal Verification | CI（本仓库）；文章里是 agent | 反例 / 界限内通过 / 未完成 | `formal-check`（D9） |
+| 2 Build Models | agent | 模型 + 界限 | `formal/`（有界穷举 + `proof.py` 的 Z3 定理） |
+| 3 Run Formal Verification | CI（本仓库）；文章里是 agent | 反例 / 界限内通过 / 未完成 | `formal` job：有界穷举 + Z3 证明（D9） |
 | 4 Generate Test Cases | agent 起草并跑复现（机械动作）；人确认怎么处置 | e2e 用例 | `tests/`（D10） |
 | 5 Fix Bugs | agent 提修复，人审 | 修复 + 模型同步 + 回写代码 | 代码 + 模型（D7、D10） |
 
@@ -60,7 +61,7 @@
 | pytest 离线套件 | 已有：真实实现上的点性质 |
 | mutation_check | 已有：用例对已知退化是否敏感 |
 | online | 已有：自起服务 + 真实上游 |
-| formal | 新增：先 STALE，再跑模型（D9） |
+| formal | 新增：先 STALE，再跑模型与 Z3 证明（D9） |
 | container | 新增：部署层集成验收（`scripts/container_check.py`） |
 
 formal 内部串行：STALE 不过就是红，不跑验证器。
@@ -86,12 +87,12 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
 |---|---|---|
 | 代码改动之后触发 | 已成立 | `.github/workflows/test.yaml` 的 `pull_request` / `push` |
 | 既有判据自动重跑 | 已成立 | `pytest` job 里的两步：`pytest tests -q -m 'not integration and not online'`、`python scripts/mutation_check.py`；另有 `online` job |
-| 新判据（模型）在 CI 里跑 | 未验证 | 工具未定（D5），验证器需要什么运行时因此未知 |
+| 新判据（模型）在 CI 里跑 | 已成立 | `formal` job 装 `z3-solver` 并跑 `scripts/formal_check.py`；S1 / S2-09 不需要外部工具，直接跑真实代码 |
 | 不必等人想起来 | 执行成立，语义不成立 | 见"语义边界" |
 
 已核实、可作为前提的事实：四个 job 都是 `runs-on: ubuntu-latest`、不用 `container:`；
 `pytest` job 里有 `pip install` 步骤且在跑，说明 pip 可用。**没有核实**的：验证器所需的
-运行时是否预装——这取决于工具，工具未定。
+运行时是否预装——已核实 `z3-solver` 用 pip 装即可，不需要 JVM（TLA+ 才需要）。
 
 **语义边界**："不必等人想起来"只在执行层成立。CI 能发现"模型引用的文件变了"（blob 哈希），
 不能发现"模型描述的行为已经不是代码的行为了"。后者只能被触发——代码改了，模型标记待复审，
@@ -287,7 +288,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 
 - **主张**：入选标准三条 + 第一批性质 = 签下的 **P-透传.1**（透传不变式），
   实现按 D1 拆成 `S1-01`、`S1-02`、`S1-03`、`S1-04` 四条，见 `doc/specs.md`
-  的「签下的一条与实现的对应」。验证工具仍未定，当前实现是有界枚举。
+  的「签下的一条与实现的对应」。S1 / S2-09 是有界穷举，S3 用 Z3 证明。
   签下的表述里 `Location` 按「上游 Location 指回 GitHub 时改写」处理；**偏离已定（2026-12-14）**：
   正式修订签下的表述，`Location` 排除在界限外，由 S1-06 / S1-07 的用例与改坏行覆盖
   （理由见 `doc/specs.md` 附录）。
@@ -423,7 +424,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 | `tests/test_doc_traceability.py` | 性质挂靠，去掉意图相关检查（10 条） | 已改 |
 | `tests/mutation_registry.py` | 不动（D7） | 未动 |
 | `tests/integration/ACCEPTANCE.md` | 部署层集成验收标准（不属于五步工作流） | **已落地** |
-| `formal/<工具相关>` | 外部验证工具（D5，工具待定） | 未做（当前用枚举与算术代替） |
+| `formal/proof.py` | S3 的 Z3 证明（∀T≥0 的容量上界） | **已落地**（3 条定理） |
 | `Makefile` | 统一入口；本仓库当前没有 Makefile | 未做（入口见 §2.6） |
 | `.agents/skills/formal-spec-review/` | 新增（D11） | 未做 |
 
@@ -451,9 +452,11 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 
 ## 10. 待定
 
-0. **性质分类与工具选择的方法：缺口，未解。** 文章只给了指令——"先选出要紧的性质，
-   以及能检查这些性质的工具"——没有给方法；本仓库文档里也没有。在找到可靠方法之前，
-   不把分类写进流程，也不据此决定建模范围（D5）。
+0. **性质分类与工具选择：有了第一条规则，方法仍不完整。** 文章只给了指令——"先选出要紧的
+   性质，以及能检查这些性质的工具"——没给方法。本仓库现在只有一条实际用过的规则：
+   **单请求、无状态、能直接跑真实代码的性质 → 有界穷举（不建抽象模型）；带量词/无界参数的
+   性质 → SMT（Z3）；有状态与活性 → 待阶段 2（TLA+）**。S3 按这条规则选了 Z3；
+   有状态与活性还没有实例，规则未经检验。
 1. ~~模型失败时拦合并（红）还是只告警（黄）？~~ **已定（2026-12-14）：立即硬拦截**——
    反例、STALE、无结论一律拦合并。
 2. **D12 验收**：需要出现至少一次真实的"模型红了、用例没红"；目前只有人为改坏的演示。

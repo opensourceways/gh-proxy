@@ -48,9 +48,9 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install 'flask>=3,<4' 'requests>=2,<3'
+          pip install 'flask>=3,<4' 'requests>=2,<3' 'z3-solver>=4.12'
 
-      # 三态：violation 退出 1、stale 退出 2、界限内通过退出 0
+      # 四态：violation 退出 1、stale 退出 2、无结论退出 3、config-error 退出 4
       - name: Formal check
         run: python scripts/formal_check.py
 
