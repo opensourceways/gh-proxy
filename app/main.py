@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import re
+import sys
 
 import requests
 from flask import Flask, Response, redirect, request
@@ -187,8 +188,12 @@ def proxy(u, allow_redirects=False):
 
         return Response(generate(), headers=headers, status=r.status_code)
     except Exception as e:
+        # 不把 str(e) 回给客户端：requests 的异常文本包含上游 URL 的 path 与 query，
+        # 客户端带来的凭据（token）会被回显进 500 body（S2-09 抓到）。
+        # 只把异常类型写进 stderr，供 uWSGI 日志定位。
+        sys.stderr.write('[gh-proxy] upstream failure: %s\n' % type(e).__name__)
         headers['content-type'] = 'text/html; charset=UTF-8'
-        return Response('server error ' + str(e), status=500, headers=headers)
+        return Response('server error', status=500, headers=headers)
 
 app.debug = True
 if __name__ == '__main__':
