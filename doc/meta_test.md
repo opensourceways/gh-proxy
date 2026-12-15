@@ -38,7 +38,7 @@
 | `test_registered_mutations_still_apply` | 登记行的 `find` 在源码里恰好出现一次 | 源码重构后改坏静默失效 |
 | `test_mutation_rows_match_their_property` | 登记行的性质被某条用例声明；`must_fail` 用例真实存在 | 性质没用例、用例被删或改名 |
 | `test_registered_rows_declare_layer_gap` | 登记行要么有 `unit` 用例，要么写 `why_no_unit` | 缺单元层却不说明，误以为入口层已足够 |
-| `test_ci_workflow_runs_the_harness` | workflow 必须跑 `pytest tests`、`mutation_check.py`、`tests/test_online.py`、`formal_check.py`、`container_check.py`，且在 `pull_request` 上触发 | 删掉某个 CI 步骤后测试仍绿，门禁静默失效 |
+| `test_ci_workflow_runs_the_harness` | workflow 必须跑 `pytest tests`、`mutation_check.py`、`tests/test_online.py`、`formal_check.py`、`tla_check.py`、`container_check.py`，且在 `pull_request` 上触发 | 删掉某个 CI 步骤后测试仍绿，门禁静默失效 |
 
 ## 入口层：全部走自起服务
 
@@ -91,12 +91,13 @@ python scripts/mutation_check.py --only S1-01
 
 ## CI 里跑什么
 
-`.github/workflows/test.yaml` 四个 job，任何一步红都算红：
+`.github/workflows/test.yaml` 五个 job，任何一步红都算红：
 
 | job | 命令 |
 |---|---|
 | `pytest` | `pytest tests -q -m 'not integration and not online'`、`python scripts/mutation_check.py` |
 | `formal` | `python scripts/formal_check.py`（退出码 0 / 1 / 2 / 3 / 4，见设计 §2.6） |
+| `tla` | 装 JDK 17 与 `tla2tools.jar` 后跑 `python scripts/tla_check.py`（两份配置：一份必须通过、一份必须违反） |
 | `container` | `docker build` + `python scripts/container_check.py --image gh-proxy:ci` |
 | `online` | `pytest tests/test_online.py -q`（只在 PR 与手动触发时跑） |
 

@@ -14,9 +14,10 @@
 下文标「文章」的地方，引文见
 [reference/formal-verification-getting-started.md](./reference/formal-verification-getting-started.md)。
 
-**本 PR 的范围**：搬设计 + 8 条有模型的性质（应用层 5 条 + 部署容量 3 条）+ `formal/` 模型代码
+**本 PR 的范围**：搬设计 + 9 条有模型的性质（应用层 6 条 + 部署容量 3 条）+ `formal/` 模型代码
 + CI 的 `formal` job，四种结论（界限内通过 / violation / stale / 无结论）都能实跑。
-S1 / S2-09 是有界穷举；S3 的容量上界由 **Z3 对 ∀T≥0 证明**（`formal/proof.py`）。
+S1 / S2-09 是有界穷举；S3 的容量上界由 **Z3 对 ∀T≥0 证明**（`formal/proof.py`）；
+S5 的活性由 **TLA+ 模型检测**（`formal/tla/GhProxyWorkers.tla`，TLC）检查。
 入选标准与第一批性质由 maintainer 于 2026-12-14 签下（D5）。S1 / S2-09 直接跑真实代码
 （有界穷举）；S3 的容量上界用 Z3 证明。预埋退化的敏感度验证已实跑（`doc/specs.md` 附录）；D12 的
 「模型红、用例绿」现场验收仍未发生。`app/` 只改过一处注释。
@@ -63,6 +64,7 @@ S1 / S2-09 是有界穷举；S3 的容量上界由 **Z3 对 ∀T≥0 证明**（
 | online | 已有：自起服务 + 真实上游 |
 | formal | 新增：先 STALE，再跑模型与 Z3 证明（D9） |
 | container | 新增：部署层集成验收（`scripts/container_check.py`） |
+| tla | 新增：TLA+ 模型检测（`scripts/tla_check.py`，TLC） |
 
 formal 内部串行：STALE 不过就是红，不跑验证器。
 
@@ -90,7 +92,8 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
 | 新判据（模型）在 CI 里跑 | 已成立 | `formal` job 装 `z3-solver` 并跑 `scripts/formal_check.py`；S1 / S2-09 不需要外部工具，直接跑真实代码 |
 | 不必等人想起来 | 执行成立，语义不成立 | 见"语义边界" |
 
-已核实、可作为前提的事实：四个 job 都是 `runs-on: ubuntu-latest`、不用 `container:`；
+已核实、可作为前提的事实：五个 job 都是 `runs-on: ubuntu-latest`、不用 `container:`
+（`tla` job 用 `actions/setup-java` 装 JDK 17，TLC 从 GitHub release 取 `tla2tools.jar`）；
 `pytest` job 里有 `pip install` 步骤且在跑，说明 pip 可用。**没有核实**的：验证器所需的
 运行时是否预装——已核实 `z3-solver` 用 pip 装即可，不需要 JVM（TLA+ 才需要）。
 
@@ -159,13 +162,14 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 
 ### 2.8 `formal/` 到底是什么：两种东西，别混
 
-| | 对真实 SUT 的有界穷举 | 解析模型 |
-|---|---|---|
-| 代码 | `formal/passthrough.py`、`formal/unreachable.py` | `formal/capacity.py` |
+| | 对真实 SUT 的有界穷举 | 解析模型 | 状态机模型 |
+|---|---|---|---|
+| 代码 | `formal/passthrough.py`、`formal/unreachable.py` | `formal/capacity.py`、`formal/proof.py` | `formal/tla/GhProxyWorkers.tla` |
+| 工具 | 无（直接跑真实代码） | Z3（SMT） | TLC（模型检测） |
 | 验什么 | `formal/runtime.py` 起真实 `app/main.py`，在界限内穷举输入组合 | 排队算术，不跑服务 |
-| 违反意味着 | **已经是真实复现**；只有「假上游 / 假设不现实」会造成假阳性 | 模型与现实可能对不上，要复现 |
-| STALE 意味着 | 复审：新加的分支还在界限与假设的覆盖里吗 | 复审：公式还匹配运行时吗 |
-| D10「反例复现」 | 不适用（违反即复现） | 适用 |
+| 违反意味着 | **已经是真实复现**；只有「假上游 / 假设不现实」会造成假阳性 | 模型与现实可能对不上，要复现 | 状态机抽象是否覆盖真实并发（含公平性假设是否现实） |
+| STALE 意味着 | 复审：新加的分支还在界限与假设的覆盖里吗 | 复审：公式还匹配运行时吗 | 复审：状态机还匹配运行时的并发结构吗 |
+| D10「反例复现」 | 不适用（违反即复现） | 适用 | 适用：反例是「回源挂住 → worker 不再释放」，复现要真实部署（`ACCEPTANCE.md`） |
 
 §2.5 的「审模型保真」与 D10 只对右列成立。
 
@@ -228,11 +232,11 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 
 粒度问题（可从仓库直接核对）：
 
-- **34 条性质**（S1 22 条 + S2 9 条 + S3 3 条），29 条用例逐条声明它锁的性质；
+- **35 条性质**（S1 22 + S2 9 + S3 3 + S5 1；S4 还没有性质），29 条用例逐条声明它锁的性质；
 - 10 条性质有改坏登记行（每条恰好 1 行）；
-- 8 条性质有模型（`S1-01`…`S1-04`、`S2-09`、`S3-01`…`S3-03`），其余 26 条只有用例；
-- S4（持续 10 QPS）、nginx 访问日志一侧、回源超时、并发上限、连接复用、断开释放：
-  没有性质也没有用例。
+- 9 条性质有模型（`S1-01`…`S1-04`、`S2-09`、`S3-01`…`S3-03`、`S5-01`），其余 26 条只有用例；
+- S4（持续 10 QPS）、nginx 访问日志一侧、并发上限、连接复用、断开释放：
+  没有性质也没有用例；S5-01 有模型但**被违反**（当前实现没有回源超时）。
 
 第 1 步的产出就是这些性质：有模型的写在 `doc/specs.md`，单点性质写在用例上方那一行。
 
@@ -407,7 +411,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 |---|---|---|
 | **0（本 PR）** | `doc/specs.md`（A 5 条 + C 3 条）、`scripts/formal_check.py`（枚举 + 排队算术 + STALE）、`formal` job、`tests/integration/ACCEPTANCE.md`、文档矛盾清理、删除旧场景文档 | 四个门禁全绿；`formal` 的四种结论都能实跑 |
 | 1 | 工具适配与降噪：性质形态 → 验证手段的映射（哪些归性质测试、哪些才建模型）；STALE 从整文件 blob 收窄到符号级；豁免清单 | 每条性质写明用什么手段、为什么；STALE 误报下降 |
-| 2 | 异步重写压测：流式资源释放、不挂死的有状态 / 活性模型；`formal-spec-review`（含空真性检验） | 出现一次「模型红、用例没红」（D12） |
+| 2 | 异步重写压测：流式资源释放、断开释放的有状态 / 活性模型（S5 已开第一块）；`formal-spec-review`（含空真性检验） | 出现一次「模型红、用例没红」（D12） |
 | 3 | 五向追溯：spec → 性质 → 判据 → 模型/用例 → 源码 | 每条性质必须有判据，机器可查 |
 
 | 文件 | 动作 | 本 PR 状态 |
@@ -425,6 +429,8 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 | `tests/mutation_registry.py` | 不动（D7） | 未动 |
 | `tests/integration/ACCEPTANCE.md` | 部署层集成验收标准（不属于五步工作流） | **已落地** |
 | `formal/proof.py` | S3 的 Z3 证明（∀T≥0 的容量上界） | **已落地**（3 条定理） |
+| `formal/tla/` | S5 的活性模型（TLA+）与两份配置 | **已落地**（`fair.cfg` 通过、`nolimit.cfg` 违反） |
+| `scripts/tla_check.py` | 跑 TLC 并核对两份配置的期望（防模型空转） | **已落地** |
 | `Makefile` | 统一入口；本仓库当前没有 Makefile | 未做（入口见 §2.6） |
 | `.agents/skills/formal-spec-review/` | 新增（D11） | 未做 |
 
@@ -455,8 +461,8 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 0. **性质分类与工具选择：有了第一条规则，方法仍不完整。** 文章只给了指令——"先选出要紧的
    性质，以及能检查这些性质的工具"——没给方法。本仓库现在只有一条实际用过的规则：
    **单请求、无状态、能直接跑真实代码的性质 → 有界穷举（不建抽象模型）；带量词/无界参数的
-   性质 → SMT（Z3）；有状态与活性 → 待阶段 2（TLA+）**。S3 按这条规则选了 Z3；
-   有状态与活性还没有实例，规则未经检验。
+   性质 → SMT（Z3）；有状态与活性 → TLA+ 模型检测**。S3 按第一条选了 Z3，
+   S5 按第三条选了 TLA+；第二条与第三条各有一个实例，规则是否够用仍要看下一批性质。
 1. ~~模型失败时拦合并（红）还是只告警（黄）？~~ **已定（2026-12-14）：立即硬拦截**——
    反例、STALE、无结论一律拦合并。
 2. **D12 验收**：需要出现至少一次真实的"模型红了、用例没红"；目前只有人为改坏的演示。

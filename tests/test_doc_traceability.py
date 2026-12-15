@@ -151,6 +151,7 @@ def test_ci_workflow_runs_the_harness():
         "scripts/mutation_check.py",
         "tests/test_online.py",
         "scripts/formal_check.py",
+        "scripts/tla_check.py",
         "scripts/container_check.py",
     )
     missing = [step for step in required if step not in workflow]

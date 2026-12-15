@@ -54,6 +54,30 @@ jobs:
       - name: Formal check
         run: python scripts/formal_check.py
 
+  tla:
+    name: 形式化模型检测（TLA+ 活性）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Fetch tla2tools
+        run: curl -sSL -o .tla/tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+
+      # fair.cfg 必须通过（有超时 → 活性成立）；nolimit.cfg 必须违反（无超时 → worker 被永久占住）
+      - name: TLA check
+        env:
+          TLA2TOOLS: .tla/tla2tools.jar
+        run: python scripts/tla_check.py
+
   container:
     name: 容器级集成测试（生产 nginx.conf + env）
     runs-on: ubuntu-latest
