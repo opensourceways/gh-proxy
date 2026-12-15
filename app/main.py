@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import os
 import re
 import sys
 
@@ -14,6 +15,11 @@ from urllib3.exceptions import (
 from urllib.parse import quote
 
 # config
+# 回源超时（秒）：连接 / 两次读之间。可用环境变量覆盖。
+# 没有它时上游挂住会把 worker 永久占住（S5-01，backlog#3376）。
+UPSTREAM_CONNECT_TIMEOUT = float(os.getenv('GH_PROXY_CONNECT_TIMEOUT', '10'))
+UPSTREAM_READ_TIMEOUT = float(os.getenv('GH_PROXY_READ_TIMEOUT', '300'))
+UPSTREAM_TIMEOUT = (UPSTREAM_CONNECT_TIMEOUT, UPSTREAM_READ_TIMEOUT)
 # 分支文件使用jsDelivr镜像的开关，0为关闭，默认关闭
 jsdelivr = 0
 size_limit = 1024 * 1024 * 1024 * 999  # 允许的文件大小，默认999GB，相当于无限制了 https://github.com/hunshcn/gh-proxy/issues/8
@@ -169,15 +175,22 @@ def proxy(u, allow_redirects=False):
         url = u + request.url.replace(request.base_url, '', 1)
         if url.startswith('https:/') and not url.startswith('https://'):
             url = 'https://' + url[7:]
-        r = requests.request(method=request.method, url=url, data=request.data, headers=r_headers, stream=True, allow_redirects=allow_redirects)
+        r = requests.request(method=request.method, url=url, data=request.data, headers=r_headers, stream=True, allow_redirects=allow_redirects, timeout=UPSTREAM_TIMEOUT)
         headers = dict(r.headers)
 
         if 'Content-length' in r.headers and int(r.headers['Content-length']) > size_limit:
             return redirect(u + request.url.replace(request.base_url, '', 1))
 
         def generate():
-            for chunk in iter_content(r, chunk_size=CHUNK_SIZE):
-                yield chunk
+            # 无论正常结束、上游报错还是客户端断开，都要关掉上游流，
+            # 否则超时只是「不再读」，连接仍占着（S5-01）。
+            try:
+                for chunk in iter_content(r, chunk_size=CHUNK_SIZE):
+                    yield chunk
+            finally:
+                close = getattr(r, 'close', None)
+                if close is not None:
+                    close()
 
         if 'Location' in r.headers:
             _location = r.headers.get('Location')

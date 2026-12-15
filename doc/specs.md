@@ -119,7 +119,7 @@ python scripts/formal_check.py --workers 16 --read-timeout 600 \
 
 | 编号 | 性质 | 判据 | 现在 |
 |---|---|---|---|
-| S5-01 | 凡被占用的 worker，最终都会释放（`(r ∈ inFlight) ~> (r ∉ inFlight)`） | TLA+ 模型检测（`formal/tla/GhProxyWorkers.tla`） | **不成立**（当前实现无回源超时） |
+| S5-01 | 凡被占用的 worker，最终都会释放（`(r ∈ inFlight) ~> (r ∉ inFlight)`） | TLA+ 模型检测（`formal/tla/GhProxyWorkers.tla`）+ 回源超时用例 | **本分支已实现**（`timeout=UPSTREAM_TIMEOUT` + `finally` 关流）；`master` 仍未修 |
 | S5-02 | 每个请求最终都有结果：成功 / 代理失败 / 客户端 504 | 同上 | 成立 |
 
 两条分开写是因为真实事故的形态是：**客户端全都拿到 504，worker 却全卡死**。
@@ -132,7 +132,7 @@ worker 不释放）。
 | 配置 | 建模的行为 | 期望 |
 |---|---|---|
 | `fair.cfg`（有回源超时） | 要实现的代理行为 | S5-01、S5-02 都成立，TLC 报 `No error` |
-| `nolimit.cfg`（无回源超时） | **当前 `app/main.py`** | S5-01 必被违反；**S5-02 必须成立** |
+| `nolimit.cfg`（无回源超时） | `master` 的 `app/main.py`（本分支已加超时，见 S5-01） | S5-01 必被违反；**S5-02 必须成立** |
 
 第二条的 S5-02 必须成立是重点：如果它也报违反，说明模型又把 504 那层漏了；
 如果 S5-01 没被违反，说明模型没在检查释放。两种情况脚本都判红。
@@ -174,7 +174,7 @@ S1 与 S2-09 是**直接打在真实 `app/main.py` 上的有界穷举**（`forma
 
 - 模型：`formal/passthrough.py`
 - 被建模文件：`app/main.py`
-- blob：`981a40fe6823f2791f4b9c5bad24dc29b5c2cde9`
+- blob：`f601059374986b72c15eae11a8a81b03dd4dcb4d`
 - 界限：上游状态码 ∈ {200, 206, 301, 302, 401, 403, 404, 500, 502}（9 种）
   × 上游头子集 ⊆ {`Content-Type`, `Set-Cookie`, `X-From`, `ETag`, `Cache-Control`,
   `WWW-Authenticate`, `Content-Encoding`}（2⁷ = 128 种）× 上游 body 长度 ∈ {0, 1, 8, 4096, 65536}（5 种）

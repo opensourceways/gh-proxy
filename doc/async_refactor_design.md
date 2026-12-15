@@ -198,3 +198,16 @@
 - 应用侧可观测性：[backlog#3351](https://github.com/opensourceways/backlog/issues/3351)、[gh-proxy#6](https://github.com/opensourceways/gh-proxy/pull/6)（**均未合入**，本文不假设其已落地）
 - 场景模型与测试骨架：[gh-proxy#1](https://github.com/opensourceways/gh-proxy/pull/1)（C7 并发与 worker 饱和）
 - 部署侧：[ascend-ci-deployment#2463](https://github.com/opensourceways/ascend-ci-deployment/issues/2463)（单副本排队）、[#2478](https://github.com/opensourceways/ascend-ci-deployment/issues/2478)（大响应头 502）、[#2476](https://github.com/opensourceways/ascend-ci-deployment/issues/2476)（hk-001 承载位）、[#3182](https://github.com/opensourceways/ascend-ci-deployment/pull/3182)（容量恢复）
+
+
+## 11. 落地进度
+
+| 步骤 | 状态 | 位置 |
+|---|---|---|
+| 1. 同步代码加回源超时 + 关流 | **已实现**（本分支） | `app/main.py` 的 `UPSTREAM_TIMEOUT`、`generate()` 的 `finally` |
+| 2. 显式并发上限（超限 503） | 未做 | 本文 §4.2 |
+| 3. 客户端断开 → 取消上游 | 未做（同步模型做不到，需 ASGI） | §4.3 |
+| 4. 速率下限 / 总时长上限 | 未做 | §4.1 |
+
+第 1 步对应的性质：`S5-01`（凡被占用的 worker 最终释放），由 TLA+ 模型检测 +
+`tests/test_proxy.py` 两条超时用例看护；`nolimit.cfg` 保留为「没有超时」的反例。

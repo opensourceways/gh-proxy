@@ -28,7 +28,8 @@ def upstream(monkeypatch):
     responses = []
 
     def fake_request(method=None, url=None, **kwargs):
-        calls.append({"method": method, "url": url, "headers": kwargs.get("headers")})
+        calls.append({"method": method, "url": url, "headers": kwargs.get("headers"),
+                      "timeout": kwargs.get("timeout")})
         return responses.pop(0) if responses else FakeUpstreamResponse()
 
     monkeypatch.setattr(ghproxy.requests, "request", fake_request)
@@ -178,3 +179,34 @@ def test_iter_content_rejects_consumed_stream():
 
     with pytest.raises(StreamConsumedError):
         ghproxy.iter_content(response)
+
+# 性质：S5-01 凡被占用的 worker，最终都会释放
+def test_upstream_call_carries_timeout(client, gh, upstream, monkeypatch):
+    """回源必须带超时：没有它，上游挂住时 worker 永远不会释放（backlog#3376）。"""
+    calls, responses = upstream
+    monkeypatch.setattr(ghproxy, "UPSTREAM_TIMEOUT", (1.5, 2.5))
+    responses.append(FakeUpstreamResponse(body=b"ok", headers={"Content-Length": "2"}))
+
+    resp = client.get("/github.com/octocat/Hello-World/archive/master.zip")
+
+    assert resp.status_code == 200
+    assert calls[0]["timeout"] == (1.5, 2.5)
+
+
+# 性质：S5-01 凡被占用的 worker，最终都会释放
+def test_read_timeout_becomes_proxy_error(client, gh, monkeypatch):
+    """上游读超时：请求以代理失败码结束，而不是一直挂着。"""
+    import time
+
+    import requests as _requests
+
+    def hanging(**kwargs):
+        raise _requests.exceptions.ReadTimeout("read timed out")
+
+    monkeypatch.setattr(ghproxy.requests, "request", hanging)
+    started = time.monotonic()
+    resp = client.get("/github.com/octocat/Hello-World/archive/master.zip")
+    elapsed = time.monotonic() - started
+
+    assert resp.status_code == 500
+    assert elapsed < 5

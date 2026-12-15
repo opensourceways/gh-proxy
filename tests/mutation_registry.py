@@ -10,6 +10,14 @@
 
 ROWS = [
     {
+        "property": "S5-01",
+        "clause": "凡被占用的 worker，最终都会释放",
+        "find": ", timeout=UPSTREAM_TIMEOUT)",
+        "replace": ")", 
+        "why_no_unit": "超时是回源调用的关键字参数，只能断言它被传下去；真实释放行为由 TLA+ 模型检查",
+        "must_fail": "tests/test_proxy.py::test_upstream_call_carries_timeout",
+    },
+    {
         "property": "S1-01",
         "clause": "发给上游的请求不带客户端 `Host`",
         "find": "        r_headers.pop('Host')",
@@ -76,8 +84,8 @@ ROWS = [
     {
         "property": "S2-08",
         "clause": "回源不传 `verify=False`，上游证书校验保持开启",
-        "find": "r = requests.request(method=request.method, url=url, data=request.data, headers=r_headers, stream=True, allow_redirects=allow_redirects)",
-        "replace": "r = requests.request(method=request.method, url=url, data=request.data, headers=r_headers, stream=True, allow_redirects=allow_redirects, verify=False)",
+        "find": "r = requests.request(method=request.method, url=url, data=request.data, headers=r_headers, stream=True, allow_redirects=allow_redirects, timeout=UPSTREAM_TIMEOUT)",
+        "replace": "r = requests.request(method=request.method, url=url, data=request.data, headers=r_headers, stream=True, allow_redirects=allow_redirects, timeout=UPSTREAM_TIMEOUT, verify=False)",
         "why_no_unit": "verify 是回源调用的关键字参数，只能在入口层抓 kwargs 断言",
         "must_fail": "tests/test_security.py::test_upstream_tls_verification_is_not_disabled",
     },
