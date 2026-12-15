@@ -236,7 +236,7 @@ def check_c0(base="http://127.0.0.1:80"):
 
 
 ASGI_START = (
-    "cd /app && nohup python3 -m uvicorn app.asgi:app --host 127.0.0.1 --port 8081 "
+    "cd /app && nohup python3 -m uvicorn asgi:app --host 127.0.0.1 --port 8081 "
     ">/tmp/asgi.log 2>&1 & sleep 6; python3 -c \"import urllib.request;"
     "print(urllib.request.urlopen('http://127.0.0.1:8081/',timeout=10).status)\""
 )

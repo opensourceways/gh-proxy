@@ -6,7 +6,9 @@
 - `github.com`：返回 404 + 约 5.5KB 响应头（13 个 X-GitHub-* 加一个 4KB 的
   Set-Cookie），复现 #2478 的现场——4k 缓冲下 nginx 会吞掉真实状态码；
 - `raw.githubusercontent.com`：读完请求后永不响应，占住 uWSGI worker，
-  用来把 listen 队列打满。
+  用来把 listen 队列打满；
+- 路径里含 `echo`：回显收到的 path 与 Host / X-Client-Probe，供接口断言检查上游收到了什么；
+- 路径里含 `redirect`：回 302 指回 github.com，供接口断言检查 Location 改写。
 
 只依赖标准库；证书由 scripts/container_check.py 生成并挂到 /certs。
 """
@@ -54,6 +56,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+            return
+
+        if "echo" in self.path:
+            import json as _json
+            payload = _json.dumps({
+                "path": self.path,
+                "host": self.headers.get("Host"),
+                "probe": self.headers.get("X-Client-Probe"),
+            }).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+
+        if "redirect" in self.path:
+            self.send_response(302)
+            self.send_header("Location",
+                             "https://github.com/octocat/Hello-World/raw/master/README")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
             return
 
         body = b"Not Found"

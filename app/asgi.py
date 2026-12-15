@@ -27,7 +27,12 @@ from starlette.responses import RedirectResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 # Local Modules
-from app import main as core
+# 仓库里是 app 包（`from app import main`）；容器里 /app 就是包目录，
+# 模块名是 main / asgi，所以两种都支持
+try:
+    from app import main as core
+except ImportError:  # pragma: no cover - 只在容器内生效
+    import main as core
 
 CONNECT_TIMEOUT = float(os.getenv("GH_PROXY_CONNECT_TIMEOUT", "10"))
 READ_TIMEOUT = float(os.getenv("GH_PROXY_READ_TIMEOUT", "300"))
