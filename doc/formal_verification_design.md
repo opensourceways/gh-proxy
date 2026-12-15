@@ -17,7 +17,7 @@
 **本 PR 的范围**：搬设计 + 形式化建模 5 条性质（部署容量 3 条 + worker 释放/请求有结果 2 条）+ 穷举矩阵 5 条（S1-01…04、S2-09，放在 `tests/`）+ `formal/` 模型代码
 + CI 的 `formal` job，四种结论（界限内通过 / violation / stale / 无结论）都能实跑。
 S1 / S2-09 是**有界穷举测试**（在 `tests/`，跑 pytest job，不是形式化验证）；
-S3 的容量上界由 **Z3 对 ∀T≥0 证明**（`formal/proof.py`）；
+S3 的容量上界是**闭式解**，由 Z3 对 ∀T、∀c 复核（`formal/proof.py`，命题平凡）；
 S5 的活性由 **TLA+ 模型检测**（`formal/tla/GhProxyWorkers.tla`，TLC）检查。
 入选标准与第一批性质由 maintainer 于 2026-12-14 签下（D5）。S1 / S2-09 直接跑真实代码
 （有界穷举）；S3 的容量上界用 Z3 证明。预埋退化的敏感度验证已实跑（`doc/specs.md` 附录）；D12 的
@@ -431,7 +431,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 | `tests/test_doc_traceability.py` | 性质挂靠，去掉意图相关检查（10 条） | 已改 |
 | `tests/mutation_registry.py` | 不动（D7） | 未动 |
 | `tests/integration/ACCEPTANCE.md` | 部署层集成验收标准（不属于五步工作流） | **已落地** |
-| `formal/proof.py` | S3 的 Z3 证明（∀T≥0 的容量上界） | **已落地**（3 条定理） |
+| `formal/proof.py` | S3 的闭式解与 Z3 复核（∀T、∀c；命题平凡，不是卖点） | **已落地**（3 条定理） |
 | `formal/tla/` | S5 的模型（TLA+）：worker 释放与请求有结果，含 nginx 60s 那一层 | **已落地**（`fair.cfg` 通过；`nolimit.cfg` 只违反 S5-01） |
 | `scripts/tla_check.py` | 跑 TLC 并核对两份配置的期望（防模型空转） | **已落地** |
 | `Makefile` | 统一入口；本仓库当前没有 Makefile | 未做（入口见 §2.6） |
