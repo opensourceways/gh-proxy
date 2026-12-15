@@ -70,7 +70,9 @@ jobs:
           python-version: '3.11'
 
       - name: Fetch tla2tools
-        run: curl -sSL -o .tla/tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+        run: |
+          mkdir -p .tla
+          curl -sSL -o .tla/tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
 
       # fair.cfg 必须通过（有超时 → 活性成立）；nolimit.cfg 必须违反（无超时 → worker 被永久占住）
       - name: TLA check
