@@ -13,7 +13,7 @@
 
 容器里跑的是本仓库镜像（默认现构建），覆盖项与生产一致：
 `tests/integration/nginx.prod.conf`（生产 nginx.conf 副本）与
-`UWSGI_PROCESSES=32` / `UWSGI_CHEAPER=16` / `UWSGI_CHEAPER_INITIAL=16`。
+`GH_PROXY_MAX_INFLIGHT=256`（ASGI 的并发槽位）。
 假上游 `tests/integration/origin.py` 提供 import 阶段的首页与 favicon，
 所以**不需要真实出网**。
 
@@ -36,11 +36,8 @@ LOGS = REPO / ".container-check" / "nginx-logs"
 
 HOSTS = ("github.com", "raw.githubusercontent.com", "hunshcn.github.io")
 PROD_ENV = {
-    "UWSGI_PROCESSES": "32",
-    "UWSGI_CHEAPER": "16",
-    "UWSGI_CHEAPER_INITIAL": "16",
-    # 2000 并发不能被队列拒绝：backlog 必须 ≥ 2000（还需 net.core.somaxconn ≥ 2048）
-    "UWSGI_LISTEN": "2048",
+    # ASGI 版没有 worker 概念，并发上限是显式槽位（app/asgi.py）
+    "GH_PROXY_MAX_INFLIGHT": "256",
 }
 # spec：2000 并发；5 分钟内不许 502/500/504；10 分钟内 2000 个必须全部消化完
 CPU_LIMIT = "2"      # 与生产 Pod 的 CPU limit 一致
@@ -96,7 +93,7 @@ def certs_dir() -> Path:
 
 # 只留机制清楚、实测对得上的两条；fd 那条试过两次（1024 / 512）都变红，
 # 但 nginx 日志里没有任何 fd 或连接槽位耗尽记录，失败机制对不上，已撤掉
-NEGATIVE_CONTROLS = ("listen", "read_timeout")
+NEGATIVE_CONTROLS = ("read_timeout",)
 
 
 def broken_fixtures(kind: str, workdir: Path) -> Path:
@@ -107,7 +104,7 @@ def broken_fixtures(kind: str, workdir: Path) -> Path:
     main_conf = target / "nginx.main.conf"
     if kind == "read_timeout":
         conf.write_text(conf.read_text(encoding="utf-8")
-                        .replace("uwsgi_read_timeout 600s;", "uwsgi_read_timeout 60s;"),
+                        .replace("proxy_read_timeout 600s;", "proxy_read_timeout 60s;"),
                         encoding="utf-8")
     return target
 
@@ -127,8 +124,6 @@ def start_container(image: str, certs: Path, logs: Path, fixtures: Path = FIXTUR
             "-e", f"ORIGIN_DELAY={ORIGIN_DELAY}"]
     for key, value in PROD_ENV.items():
         cmd += ["-e", f"{key}={value}"]
-    if listen:
-        cmd += ["-e", f"UWSGI_LISTEN={listen}"]
     cmd += [image, "sh", "-c", START_CMD]
     result = run(cmd)
     if result.returncode != 0:
@@ -308,8 +303,8 @@ def check_c3(client_timeout=None):
         problems.append(f"消化耗时 {elapsed}s 超过 {CONSUME_WINDOW}s")
 
     # 模型预测 vs 实测：模型是 ceil(N/W) × S，偏差超容差说明模型或配置有问题
-    workers = int(PROD_ENV["UWSGI_PROCESSES"])
-    predicted = -(-BURST // workers) * ORIGIN_DELAY
+    slots = int(PROD_ENV["GH_PROXY_MAX_INFLIGHT"])
+    predicted = -(-BURST // slots) * ORIGIN_DELAY
     deviation = abs(elapsed - predicted) / predicted if predicted else 0
     if deviation > TOLERANCE:
         problems.append(f"实测 {elapsed}s 与模型预测 {predicted}s 偏差 "

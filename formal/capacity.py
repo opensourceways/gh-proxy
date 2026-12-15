@@ -28,25 +28,24 @@ from .spec import Result  # noqa: E402
 
 CONTAINER_SOMAXCONN = 4096   # 容器实测，见 tests/integration/ACCEPTANCE.md
 PROD_SOMAXCONN = 128         # 生产 Pod 实测 2026-12-14
-PROD_WORKERS = 16            # 生产常态 worker 数（UWSGI_CHEAPER_INITIAL=16，实测 17 进程）
+PROD_SLOTS = 256             # 生产槽位上限（GH_PROXY_MAX_INFLIGHT 默认值）
 
 
-def deployment_config(somaxconn=None, workers=None, read_timeout=None,
+def deployment_config(somaxconn=None, slots=None, read_timeout=None,
                       listen=None, connections=None):
     sys.path.insert(0, str(REPO / "scripts"))
     import container_check
 
     conf = (REPO / "tests" / "integration" / "nginx.prod.conf").read_text(encoding="utf-8")
-    # 注意：PROD_ENV 的 UWSGI_PROCESSES 是上限；生产常态只有 16 个 worker（CHEAPER_INITIAL=16），
-    # 模型按上限算，对并发处理能力偏乐观一倍。
-    read_timeout_match = re.search(r"uwsgi_read_timeout\s+(\d+)s", conf)
+    # ASGI 版没有 worker：并发上限是槽位（GH_PROXY_MAX_INFLIGHT）
+    read_timeout_match = (re.search(r"proxy_read_timeout\s+(\d+)s", conf)
+                          or re.search(r"uwsgi_read_timeout\s+(\d+)s", conf))
     if somaxconn is None:
         somaxconn = os.environ.get("SOMAXCONN", CONTAINER_SOMAXCONN)
     return {
-        "workers": int(workers if workers is not None
-                       else container_check.PROD_ENV["UWSGI_PROCESSES"]),
-        "listen": int(listen if listen is not None
-                      else container_check.PROD_ENV["UWSGI_LISTEN"]),
+        "slots": int(slots if slots is not None
+                     else container_check.PROD_ENV["GH_PROXY_MAX_INFLIGHT"]),
+        "listen": int(listen if listen is not None else 2048),   # nginx listen backlog
         "connections": int(connections if connections is not None else 8192),
         "requests": container_check.BURST,
         "delay": container_check.ORIGIN_DELAY,
@@ -59,7 +58,7 @@ def deployment_config(somaxconn=None, workers=None, read_timeout=None,
 
 def capacity(cfg, delay):
     """给定上游单请求耗时 T，返回 (有效 backlog, 最大排队等待, 排空时间)。"""
-    batches = -(-cfg["requests"] // cfg["workers"])  # ceil
+    batches = -(-cfg["requests"] // cfg["slots"])  # ceil
     return (min(cfg["listen"], cfg["somaxconn"]),
             batches * delay,
             batches * delay)
@@ -67,7 +66,7 @@ def capacity(cfg, delay):
 
 def problems_of(cfg):
     """给出该配置的所有不成立理由；空列表表示三条都成立。"""
-    batches = -(-cfg["requests"] // cfg["workers"])
+    batches = -(-cfg["requests"] // cfg["slots"])
     effective_backlog, wait, drain, _ = _describe(cfg)
     out = []
     if effective_backlog < cfg["requests"]:
@@ -89,8 +88,8 @@ def run_profile(cfg):
     from .spec import Result
 
     result = Result(["S3-01", "S3-02", "S3-03"])
-    batches = -(-cfg["requests"] // cfg["workers"])
-    print(f"  配置：W={cfg['workers']} read_timeout={cfg['read_timeout']}s "
+    batches = -(-cfg["requests"] // cfg["slots"])
+    print(f"  配置：K={cfg['slots']} read_timeout={cfg['read_timeout']}s "
           f"somaxconn={cfg['somaxconn']} listen={cfg['listen']} 连接数={cfg['connections']} "
           f"| N={cfg['requests']} 批数={batches} 上游={cfg['delay']}s")
     proof.run(result, cfg, report_measured=False)
@@ -124,26 +123,24 @@ def run(result):
             f"（UWSGI_LISTEN={cfg['listen']}，somaxconn={cfg['somaxconn']}）")
     if cfg["read_timeout"] < max_wait:
         result.violate("S3-02",
-                       f"uwsgi_read_timeout {cfg['read_timeout']}s < 最大排队等待 {max_wait}s")
+                       f"proxy_read_timeout {cfg['read_timeout']}s < 最大排队等待 {max_wait}s")
     if drain > cfg["consume_window"]:
         result.violate("S3-03", f"排空 {drain}s > 窗口 {cfg['consume_window']}s")
 
     print(f"  容器 profile（判定用，somaxconn={cfg['somaxconn']}）："
-          f"N={cfg['requests']} W={cfg['workers']} backlog={effective_backlog} "
+          f"N={cfg['requests']} K={cfg['slots']} backlog={effective_backlog} "
           f"read_timeout={cfg['read_timeout']}s 窗口={cfg['consume_window']}s")
     print(f"  配置点 T={cfg['delay']}s：最大排队等待 {max_wait}s、排空 {drain}s")
     print(f"  spec 成立的上游耗时范围：T ∈ [{ok_delays[0] if ok_delays else '-'},"
           f"{ok_delays[-1] if ok_delays else '-'}] 秒"
-          f"（超出就要加 worker 或放宽窗口）")
+          f"（超出就要加槽位或放宽窗口）")
 
     from . import proof
     proof.run(result, cfg)
 
     for label, cfg2 in (
-        ("生产实测（W=16, somaxconn=128, read_timeout=60s）",
-         deployment_config(PROD_SOMAXCONN, PROD_WORKERS, 60)),
-        ("W=16 其余取容器值（W=16, somaxconn=4096, read_timeout=600s）",
-         deployment_config(CONTAINER_SOMAXCONN, PROD_WORKERS, 600)),
+        ("生产槽位（K=256, somaxconn=128, read_timeout=60s）",
+         deployment_config(PROD_SOMAXCONN, PROD_SLOTS, 60)),
     ):
         backlog2, wait2, drain2, _ = _describe(cfg2)
         limits = []

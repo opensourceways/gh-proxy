@@ -55,8 +55,9 @@ from z3 import (ForAll, Implies, Int, IntVal, Not, Real, RealVal, Solver,
 
 PROVED, REFUTED, UNKNOWN = "proved", "refuted", "unknown"
 
-# 实测：N=2000、S=8s 排空 523.3s（tests/integration/ACCEPTANCE.md）
-MEASURED_DRAIN_SECONDS = 523.3
+# 实测：切到 ASGI 之后还没跑过容器（第一次跑完把数字填进来）。
+# 同步版那次是 523.3s（N=2000、S=8s、32 worker），换拓扑后不能沿用。
+MEASURED_DRAIN_SECONDS = None
 
 
 def _decide(claim):
@@ -81,7 +82,7 @@ def theorems(cfg):
         max_t   = limit // batches          ← 上游最多能慢到几秒
         budget  = (limit - batches×max_t)/batches   ← 每请求开销还剩多少
     """
-    batches = -(-cfg["requests"] // cfg["workers"])  # ceil(N/W)
+    batches = -(-cfg["requests"] // cfg["slots"])  # ceil(N/K)
     limit = min(cfg["read_timeout"], cfg["consume_window"])
     max_t = limit // batches
     budget = (limit - batches * max_t) / batches
@@ -104,7 +105,7 @@ def theorems(cfg):
          ForAll([c], Implies(c >= 0,
                              RealVal(batches) * (RealVal(max_t + 1) + c) > RealVal(limit)))),
         ("S3-02", "read_timeout_covers_queue",
-         f"∀c∈[0,{budget:.3f}]：{batches}×({max_t} + c) ≤ uwsgi_read_timeout "
+         f"∀c∈[0,{budget:.3f}]：{batches}×({max_t} + c) ≤ proxy_read_timeout "
          f"{cfg['read_timeout']}s",
          ForAll([c], Implies((c >= 0) & (c <= budget_expr),
                              RealVal(batches) * (RealVal(max_t) + c)
@@ -127,7 +128,9 @@ def run(result, cfg, report_measured=True):
             print(f"  未证出 {name}：{statement}；Z3 返回 unknown（{detail}）——按无结论处理")
             result.incomplete = True
 
-    if not report_measured:
+    if not report_measured or MEASURED_DRAIN_SECONDS is None:
+        if report_measured:
+            print("  实测每请求开销：未测（ASGI 首次容器跑完后填）")
         return
     measured = MEASURED_DRAIN_SECONDS / ctx["batches"] - cfg["delay"]
     verdict = "在预算内" if measured <= ctx["budget"] else "超出预算"
