@@ -230,6 +230,8 @@ def check_c0(base="http://127.0.0.1:80"):
 
     detail = (f"透传 404/body/上游头 ok={not problems}；"
               f"echo={echo}；Location={redirect['location']!r}；"
+              f"透传响应头={passthrough.get('headers')}；"
+              f"重定向响应头={redirect.get('headers')}；"
               f"非法路径={data['invalid']}、favicon={data['favicon']}")
     return not problems, detail + ("；问题：" + "；".join(problems) if problems else "")
 
