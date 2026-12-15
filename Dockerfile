@@ -5,7 +5,7 @@ FROM ${BASE_IMAGE}
 
 LABEL maintainer="hunshcn <hunsh.cn@gmail.com>"
 
-RUN pip install flask requests
+RUN pip install flask requests starlette httpx
 
 COPY ./app /app
 WORKDIR /app
