@@ -154,6 +154,81 @@ def wait_ready(timeout=90):
     return False
 
 
+
+def check_c0():
+    """接口约定：只从网络边界断言，不碰应用内部对象。
+
+    链路是真实的：客户端 → nginx → uWSGI → app → 假上游（容器内 HTTPS）。
+    断言五件事：透传的状态/body/头、query 到达上游、出站头（Host/客户端头）、
+    Location 改写、非法路径 403 与 favicon 不进上游。
+    """
+    script = (
+        "import json,urllib.request,urllib.error\n"
+        "BASE='http://127.0.0.1:80'\n"
+        "def get(path,headers=None):\n"
+        "    req=urllib.request.Request(BASE+path,headers=headers or {})\n"
+        "    try:\n"
+        "        r=urllib.request.urlopen(req,timeout=30)\n"
+        "        return r.status,dict(r.headers),r.read()\n"
+        "    except urllib.error.HTTPError as e:\n"
+        "        return e.code,dict(e.headers),e.read()\n"
+        "out={}\n"
+        "s,h,b=get('/github.com/octocat/Hello-World/archive/master.zip')\n"
+        "out['passthrough']={'status':s,'body':b.decode('utf-8','replace'),"
+        "'x_github':h.get('X-GitHub-0')}\n"
+        "s,h,b=get('/github.com/octocat/Hello-World/archive/echo?token=abc123',"
+        "{'X-Client-Probe':'contract'})\n"
+        "out['echo']={'status':s,'body':json.loads(b)}\n"
+        "s,h,b=get('/github.com/octocat/Hello-World/archive/redirect')\n"
+        "out['redirect']={'status':s,'location':h.get('Location')}\n"
+        "s,_,_=get('/example.com/a/b/c')\n"
+        "out['invalid']=s\n"
+        "s,_,_=get('/favicon.ico')\n"
+        "out['favicon']=s\n"
+        "print(json.dumps(out))\n"
+    )
+    result = exec_in_container(script)
+    if result.returncode != 0:
+        return False, f"请求失败：{result.stderr.strip()[:200]}"
+    data = json.loads(result.stdout.strip())
+
+    problems = []
+    passthrough = data["passthrough"]
+    if passthrough["status"] != 404:
+        problems.append(f"透传状态码 {passthrough['status']}，期望 404")
+    if passthrough["body"] != "Not Found":
+        problems.append(f"透传 body 被改：{passthrough['body'][:60]!r}")
+    if not passthrough["x_github"]:
+        problems.append("上游头 X-GitHub-0 没到客户端")
+
+    echo = data["echo"]["body"]
+    if data["echo"]["status"] != 200:
+        problems.append(f"echo 状态码 {data['echo']['status']}")
+    if "token=abc123" not in echo.get("path", ""):
+        problems.append(f"query 没到上游：{echo.get('path')}")
+    if echo.get("host") != "github.com":
+        problems.append(f"上游 Host 不对（发出去的是 {echo.get('host')}）")
+    if echo.get("probe") != "contract":
+        problems.append(f"客户端自带的 X-Client-Probe 没透传：{echo.get('probe')}")
+
+    redirect = data["redirect"]
+    expected = "/https://github.com/octocat/Hello-World/raw/master/README"
+    if redirect["status"] != 302:
+        problems.append(f"302 状态码 {redirect['status']}")
+    if redirect["location"] != expected:
+        problems.append(f"Location 没改写成相对代理路径：{redirect['location']!r}")
+
+    if data["invalid"] != 403:
+        problems.append(f"非法路径返回 {data['invalid']}，期望 403")
+    if data["favicon"] != 200:
+        problems.append(f"favicon 返回 {data['favicon']}，期望 200")
+
+    detail = (f"透传 404/body/上游头 ok={not problems}；"
+              f"echo={echo}；Location={redirect['location']!r}；"
+              f"非法路径={data['invalid']}、favicon={data['favicon']}")
+    return not problems, detail + ("；问题：" + "；".join(problems) if problems else "")
+
+
 def check_c1():
     """上游 404 + 大响应头 → 客户端必须拿到 404。"""
     script = (
@@ -260,7 +335,8 @@ def main() -> int:
         if not wait_ready():
             return 1
         failures = []
-        for name, check in (("C1 大响应头不吞状态码", check_c1),
+        for name, check in (("C0 接口约定（透传/query/出站头/Location/403/favicon）", check_c0),
+                            ("C1 大响应头不吞状态码", check_c1),
                             (f"C3 {BURST} 并发：5min 无 502/500/504，10min 全部消化", check_c3)):
             ok, detail = check()
             print(f"  {'OK ' if ok else 'FAIL'} {name}：{detail}")

@@ -35,6 +35,24 @@ Flask 层观察不到 nginx + uWSGI，这一层由容器级集成测试看护：
 前六项在仓库 fixture 里（`tests/integration/nginx.main.conf`、`nginx.prod.conf`、
 `scripts/container_check.py` 的 `PROD_ENV`）；容器另外 `--ulimit nofile=16384:16384`、`--cpus 2`。
 
+## C0 接口约定（不碰应用内部）
+
+现有用例靠 `monkeypatch` 换掉 `requests.request` 假装上游——那是实现内部的接缝，
+换成异步客户端就失效。C0 改成只从网络边界断言，链路是真实的：
+客户端 → nginx → uWSGI → app → 容器内假上游（HTTPS）。
+
+| 断言 | 观察点 |
+|---|---|
+| 状态码 / body / 上游头原样透传 | 客户端收到 404 `Not Found`、`X-GitHub-0` 在响应头里 |
+| query 到达上游 | 假上游 `/echo` 回显收到的 path，含 `?token=abc123` |
+| 出站头正确 | 回显的 `Host` 是 `github.com`，客户端自带的 `X-Client-Probe` 到了上游 |
+| `Location` 改写 | 上游 302 指回 github.com，客户端拿到 `/https://github.com/...` |
+| 非法路径 403、favicon 200 | 不进上游 |
+
+假上游为这两类断言加了两个路由（`/echo`、`/redirect`），只在容器里跑。
+
+所以换框架（Flask → ASGI）时，这套断言不用改。
+
 ## 实测（2026-12-14，N=2000、S=8s）
 
 ```
