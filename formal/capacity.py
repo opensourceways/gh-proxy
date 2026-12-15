@@ -28,7 +28,7 @@ from .spec import Result  # noqa: E402
 
 CONTAINER_SOMAXCONN = 4096   # 容器实测，见 tests/integration/ACCEPTANCE.md
 PROD_SOMAXCONN = 128         # 生产 Pod 实测 2026-12-14
-PROD_SLOTS = 256             # 生产槽位上限（GH_PROXY_MAX_INFLIGHT 默认值）
+PROD_SLOTS = 2000            # 生产槽位上限（GH_PROXY_MAX_INFLIGHT 默认值）
 
 
 def deployment_config(somaxconn=None, slots=None, read_timeout=None,
@@ -139,7 +139,7 @@ def run(result):
     proof.run(result, cfg)
 
     for label, cfg2 in (
-        ("生产槽位（K=256, somaxconn=128, read_timeout=60s）",
+        ("生产槽位（K=2000, somaxconn=128, read_timeout=60s）",
          deployment_config(PROD_SOMAXCONN, PROD_SLOTS, 60)),
     ):
         backlog2, wait2, drain2, _ = _describe(cfg2)

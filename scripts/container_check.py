@@ -13,7 +13,7 @@
 
 容器里跑的是本仓库镜像（默认现构建），覆盖项与生产一致：
 `tests/integration/nginx.prod.conf`（生产 nginx.conf 副本）与
-`GH_PROXY_MAX_INFLIGHT=256`（ASGI 的并发槽位）。
+`GH_PROXY_MAX_INFLIGHT=2000`（ASGI 的并发槽位）。
 假上游 `tests/integration/origin.py` 提供 import 阶段的首页与 favicon，
 所以**不需要真实出网**。
 
@@ -37,7 +37,7 @@ LOGS = REPO / ".container-check" / "nginx-logs"
 HOSTS = ("github.com", "raw.githubusercontent.com", "hunshcn.github.io")
 PROD_ENV = {
     # ASGI 版没有 worker 概念，并发上限是显式槽位（app/asgi.py）
-    "GH_PROXY_MAX_INFLIGHT": "256",
+    "GH_PROXY_MAX_INFLIGHT": "2000",
 }
 # spec：2000 并发；5 分钟内不许 502/500/504；10 分钟内 2000 个必须全部消化完
 CPU_LIMIT = "2"      # 与生产 Pod 的 CPU limit 一致

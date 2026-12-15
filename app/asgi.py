@@ -36,7 +36,7 @@ except ImportError:  # pragma: no cover - 只在容器内生效
 
 CONNECT_TIMEOUT = float(os.getenv("GH_PROXY_CONNECT_TIMEOUT", "10"))
 READ_TIMEOUT = float(os.getenv("GH_PROXY_READ_TIMEOUT", "300"))
-MAX_INFLIGHT = int(os.getenv("GH_PROXY_MAX_INFLIGHT", "256"))
+MAX_INFLIGHT = int(os.getenv("GH_PROXY_MAX_INFLIGHT", "2000"))
 CHUNK_SIZE = core.CHUNK_SIZE
 TIMEOUT = httpx.Timeout(READ_TIMEOUT, connect=CONNECT_TIMEOUT)
 
