@@ -4,10 +4,16 @@
 模型：`formal/tla/GhProxyWorkers.tla`（worker 占用与 worker 是否最终释放）。
 状态机怎么被遍历、活性怎么靠找环判定，见该模块头注释。
 
-| 配置 | 建模的行为 | 期望 |
-|---|---|---|
-| `fair.cfg` | 回源有超时（要实现的代理） | 两条性质都成立，TLC 报 "No error" |
-| `nolimit.cfg` | 当前 `app/main.py`（回源无超时） | `WorkerRelease` 必被违反；`AllAnswered` 必须成立 |
+模型有两份：同步版 `GhProxyWorkers.tla`（worker 独占）与 ASGI 版
+`GhProxyAsync.tla`（显式槽位 + 超时 + 断开取消）。每份都配「必须通过」与「必须违反」的配置：
+
+| 模型 | 配置 | 建模的行为 | 期望 |
+|---|---|---|---|
+| Workers | `fair.cfg` | 回源有超时 | 两条性质都成立 |
+| Workers | `nolimit.cfg` | `app/main.py`（无超时） | `WorkerRelease` 必被违反；`AllAnswered` 必须成立 |
+| Async | `async.cfg` | 槽位上限 + 超时 + 取消 | 三条性质都成立 |
+| Async | `stuck.cfg` | 有上限但无超时、不能取消 | `SlotRelease` 必被违反；`AllAnswered` 必须成立 |
+| Async | `nocap.cfg` | 不设上限 | 通过（`CapInvariant` 在不设上限时没有内容） |
 
 第二份的 `AllAnswered` 必须成立是这次建模的重点：真实事故里客户端全都拿到了 504，
 不是「请求没有结果」，而是 **worker 被永久占住**。如果 `AllAnswered` 也报违反，
@@ -29,16 +35,28 @@ REPO = Path(__file__).resolve().parents[1]
 TLA_DIR = REPO / "formal" / "tla"
 NO_ERROR = "No error has been found"
 
-# (配置, 必须出现的片段, 不许出现的片段, 说明)
+# (模块, 配置, 必须出现的片段, 不许出现的片段, 说明)
 CASES = (
-    ("fair.cfg",
+    ("GhProxyWorkers.tla", "fair.cfg",
      (NO_ERROR,),
      ("was violated", "is violated"),
-     "回源有超时 → AllAnswered 与 WorkerRelease 都成立"),
-    ("nolimit.cfg",
+     "同步版：回源有超时 → AllAnswered 与 WorkerRelease 都成立"),
+    ("GhProxyWorkers.tla", "nolimit.cfg",
      ("Temporal property WorkerRelease was violated",),
      ("AllAnswered was violated", "Invariant Safety is violated"),
-     "回源无超时 → worker 不释放，但客户端仍都拿到 504"),
+     "同步版：回源无超时 → worker 不释放，但客户端仍都拿到 504"),
+    ("GhProxyAsync.tla", "async.cfg",
+     (NO_ERROR,),
+     ("was violated", "is violated"),
+     "ASGI 版：槽位上限 + 超时 + 取消 → 三条性质都成立"),
+    ("GhProxyAsync.tla", "stuck.cfg",
+     ("Temporal property SlotRelease was violated",),
+     ("AllAnswered was violated", "Invariant Safety is violated"),
+     "ASGI 版：无超时、不能取消 → 槽位泄漏，但客户端仍都拿到 504"),
+    ("GhProxyAsync.tla", "nocap.cfg",
+     (NO_ERROR,),
+     ("was violated", "is violated"),
+     "ASGI 版：不设上限 → 通过（CapInvariant 此时没有内容）"),
 )
 
 
@@ -62,10 +80,9 @@ def find_jar():
     return None
 
 
-def run_tlc(java, jar, config):
+def run_tlc(java, jar, module, config):
     return subprocess.run(
-        [java, "-cp", str(jar), "tlc2.TLC", "-config", config, "-workers", "1",
-         "GhProxyWorkers.tla"],
+        [java, "-cp", str(jar), "tlc2.TLC", "-config", config, "-workers", "1", module],
         cwd=TLA_DIR, capture_output=True, text=True, timeout=600,
     )
 
@@ -80,8 +97,8 @@ def main() -> int:
         return 4
 
     failures = []
-    for config, required, forbidden, why in CASES:
-        out = run_tlc(java, jar, config)
+    for module, config, required, forbidden, why in CASES:
+        out = run_tlc(java, jar, module, config)
         text = out.stdout + out.stderr
         missing = [needle for needle in required if needle not in text]
         unexpected = [needle for needle in forbidden if needle in text]
@@ -91,9 +108,9 @@ def main() -> int:
                 detail.append(f"缺少「{'、'.join(missing)}」")
             if unexpected:
                 detail.append(f"不该出现「{'、'.join(unexpected)}」")
-            failures.append(f"{config}：{'；'.join(detail)}（{why}）\n{text[-1500:]}")
+            failures.append(f"{module} + {config}：{'；'.join(detail)}（{why}）\n{text[-1500:]}")
         else:
-            print(f"OK  {config}  {why}")
+            print(f"OK  {module} + {config}  {why}")
 
     if failures:
         print("\n".join("FAIL " + f for f in failures), file=sys.stderr)

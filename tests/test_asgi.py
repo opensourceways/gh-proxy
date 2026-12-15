@@ -182,3 +182,52 @@ def test_over_cap_returns_503(monkeypatch):
     assert status == 503
     assert headers["retry-after"] == "1"
     assert b"too many in-flight" in content
+
+
+# 性质：S5-01 凡被占用的 worker，最终都会释放
+def test_upstream_is_closed_after_stream():
+    """流结束后必须关上游：不关就只是「不再读」，连接和槽位都还占着。"""
+    closed = []
+
+    class Body(httpx.AsyncByteStream):
+        def __init__(self, data):
+            self.data = data
+            self.closed = closed
+
+        async def __aiter__(self):
+            if self.data:
+                yield self.data
+
+        async def aclose(self):
+            self.closed.append(True)
+
+    def mock(request):
+        return httpx.Response(200, headers={"Content-Length": "2"}, stream=Body(b"ok"))
+
+    status, _, content, _ = call("/github.com/octocat/Hello-World/archive/master.zip",
+                                 mock=mock)
+    assert status == 200 and content == b"ok"
+    assert closed, "上游流没有被关闭（S5-01：槽位/连接会泄漏）"
+
+
+# 性质：S5-01 凡被占用的 worker，最终都会释放
+def test_slot_counter_returns_to_zero():
+    def mock(request):
+        return httpx.Response(200, headers={"Content-Length": "2"}, stream=_Body(b"ok"))
+
+    for _ in range(3):
+        status, _, _, _ = call("/github.com/octocat/Hello-World/archive/master.zip", mock=mock)
+        assert status == 200
+    assert asgi._inflight is None or asgi._inflight.used == 0, "槽位没有归还"
+
+
+# 性质：S5-02 每个请求最终都有结果：成功 / 代理失败 / 客户端 504
+def test_upstream_timeout_becomes_proxy_error():
+    def mock(request):
+        raise httpx.ReadTimeout("timed out")
+
+    status, headers, content, _ = call("/github.com/octocat/Hello-World/archive/master.zip",
+                                       mock=mock)
+    assert status == 500
+    assert headers["content-type"].startswith("text/plain")
+    assert b"ReadTimeout" in content

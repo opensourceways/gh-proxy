@@ -111,9 +111,15 @@ def test_tests_do_not_use_subject_constants():
 # ---------------------------------------------------------------- 改坏登记
 
 def test_registered_mutations_still_apply():
-    source = (REPO / "app" / "main.py").read_text(encoding="utf-8")
-    bad = [f"{row['property']}: find 出现 {source.count(row['find'])} 次"
-           for row in _rows() if source.count(row["find"]) != 1]
+    sources = {}
+    bad = []
+    for row in _rows():
+        target = row.get("file", "app/main.py")
+        if target not in sources:
+            sources[target] = (REPO / target).read_text(encoding="utf-8")
+        hits = sources[target].count(row["find"])
+        if hits != 1:
+            bad.append(f"{row['property']}（{target}）: find 出现 {hits} 次")
     assert not bad, "改坏行已失效（find 必须恰好出现一次）: " + ", ".join(bad)
 
 

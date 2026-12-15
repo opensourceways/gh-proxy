@@ -38,11 +38,15 @@ def main() -> int:
     parser.add_argument("--only", default="", help="只跑某条性质，如 S1-01")
     args = parser.parse_args()
 
-    source = (REPO / "app" / "main.py").read_text(encoding="utf-8")
+    sources = {}
     failures = []
     for row in ROWS:
         if args.only and row["property"] != args.only:
             continue
+        target = row.get("file", "app/main.py")
+        if target not in sources:
+            sources[target] = (REPO / target).read_text(encoding="utf-8")
+        source = sources[target]
         hits = source.count(row["find"])
         if hits != 1:
             failures.append(f"{row['property']}: find 出现 {hits} 次（必须恰好 1 次）")
@@ -55,7 +59,8 @@ def main() -> int:
 
         with tempfile.TemporaryDirectory() as tmp:
             shutil.copytree(REPO / "app", Path(tmp) / "app")
-            mutated = (Path(tmp) / "app" / "main.py")
+            mutated = Path(tmp) / target
+            mutated.parent.mkdir(parents=True, exist_ok=True)
             mutated.write_text(source.replace(row["find"], row["replace"], 1), encoding="utf-8")
             # cwd 必须是改坏后的目录：python -m pytest 会把 cwd 放在 sys.path[0]，
             # 否则 import app 仍解析到仓库里未改坏的那份
