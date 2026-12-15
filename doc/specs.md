@@ -174,7 +174,7 @@ S1 与 S2-09 是**直接打在真实 `app/main.py` 上的有界穷举**（`forma
 
 - 模型：`formal/passthrough.py`
 - 被建模文件：`app/main.py`
-- blob：`b8f215e487f2bceef96158725a4dda62d776680c`
+- blob：`87abfb3fca0cb72067e6a617613accfda84e9128`
 - 界限：上游状态码 ∈ {200, 206, 301, 302, 401, 403, 404, 500, 502}（9 种）
   × 上游头子集 ⊆ {`Content-Type`, `Set-Cookie`, `X-From`, `ETag`, `Cache-Control`,
   `WWW-Authenticate`, `Content-Encoding`}（2⁷ = 128 种）× 上游 body 长度 ∈ {0, 1, 8, 4096, 65536}（5 种）
