@@ -95,7 +95,11 @@ def _release():
 
 
 def _client():
-    kwargs = {"timeout": TIMEOUT, "follow_redirects": False}
+    # httpx 不认 REQUESTS_CA_BUNDLE（那是 requests 的约定），容器里要显式给 CA，
+    # 否则对容器内假上游的 TLS 校验会失败
+    ca_bundle = os.getenv("REQUESTS_CA_BUNDLE") or os.getenv("SSL_CERT_FILE")
+    kwargs = {"timeout": TIMEOUT, "follow_redirects": False,
+              "verify": ca_bundle or True}
     if TEST_TRANSPORT is not None:
         kwargs["transport"] = TEST_TRANSPORT
     return httpx.AsyncClient(**kwargs)
