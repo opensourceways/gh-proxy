@@ -198,3 +198,17 @@
 - 应用侧可观测性：[backlog#3351](https://github.com/opensourceways/backlog/issues/3351)、[gh-proxy#6](https://github.com/opensourceways/gh-proxy/pull/6)（**均未合入**，本文不假设其已落地）
 - 场景模型与测试骨架：[gh-proxy#1](https://github.com/opensourceways/gh-proxy/pull/1)（C7 并发与 worker 饱和）
 - 部署侧：[ascend-ci-deployment#2463](https://github.com/opensourceways/ascend-ci-deployment/issues/2463)（单副本排队）、[#2478](https://github.com/opensourceways/ascend-ci-deployment/issues/2478)（大响应头 502）、[#2476](https://github.com/opensourceways/ascend-ci-deployment/issues/2476)（hk-001 承载位）、[#3182](https://github.com/opensourceways/ascend-ci-deployment/pull/3182)（容量恢复）
+
+### 11.1 ASGI 第一版（方案 C：Starlette + httpx）
+
+`app/asgi.py`：
+
+- 语义复用 `app.main` 的纯函数与配置（`check_url`、`exp1..exp5`、三张名单、`jsdelivr`、
+  `size_limit`、`_redact`），不复制判定逻辑；
+- 连接/读超时用 `httpx.Timeout`；并发上限用非阻塞计数（`_Cap`），超限 503 + `Retry-After`；
+- 流式转发 `aiter_raw()`，生成器的 `finally` 关上游并归还槽位——客户端断开时生成器被取消，
+  也会走到这里，这就是 §4.3 的取消；
+- `tests/test_asgi.py` 十条用例覆盖同一批行为。
+
+**还没接进部署**：生产仍是 Flask + uWSGI。要切换得改 `Dockerfile`（uvicorn 入口）、
+`entrypoint` / supervisord、以及部署侧 nginx 的 `uwsgi_pass` → `proxy_pass`。
