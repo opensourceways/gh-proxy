@@ -197,8 +197,9 @@ async def handler(request: Request):
             "server error: %s" % type(exc).__name__
         return Response(body, status_code=500, media_type="text/plain")
 
+    # 只剥 hop-by-hop 头；Content-Length 要原样留给客户端（S1-04：上游头一个不少）
     headers = {k: v for k, v in upstream.headers.items()
-               if k.lower() not in ("content-length", "transfer-encoding", "connection")}
+               if k.lower() not in ("transfer-encoding", "connection")}
 
     length = upstream.headers.get("content-length")
     if length and int(length) > core.size_limit:
