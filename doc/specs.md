@@ -84,10 +84,22 @@
 | S3-02 | 排队期间不 504：`uwsgi_read_timeout ≥ ceil(N/W) × T` | 容量模型 + 容器验收；余量由 Z3 证明 |
 | S3-03 | 全部消化：`批数 × (T + c) ≤ D`，c 为每请求开销 | 容量模型 + 容器验收；**Z3 对 ∀T、∀c 证明** |
 
-**缺什么**：模型没算 nginx 自己的 `worker_connections` / `worker_rlimit_nofile`。
-生产 Pod 实测（2026-12-15）`worker_processes 1`、`worker_connections 1024`、
-`somaxconn 128`——**2000 并发在生产有三处放不下**（nginx 连接数、listen backlog、worker 数），
-要成立这三处都得抬。活性（worker 会不会被永久占住）不在本族，见 S5。
+### 三组配置的证出结果（2026-12-15）
+
+| 配置 | 批数 | 证出的上界 | 开销预算 | 结论 |
+|---|---|---|---|---|
+| 容器判定用：W=32、`read_timeout` 600s、somaxconn 4096 | 63 | `63×T ≤ 600 ⟺ T ≤ 9` | `c ≤ 0.524`（实测 0.306） | 成立 |
+| 生产实测：W=16、`read_timeout` 60s、somaxconn 128 | 125 | `125×T ≤ 60 ⟺ T ≤ 0` | `c ≤ 0.480` | **不成立**：连 T=0 都排不完 |
+| 只把 W 换成 16，其余取容器值 | 125 | `125×T ≤ 600 ⟺ T ≤ 4` | `c ≤ 0.800` | **不成立**：达不到验收用的 S=8s |
+
+也就是：验收用的「2000 并发、上游 8 秒、600 秒内排完」只在 **32 个 worker** 下成立；
+生产常态 16 个 worker 时，上界只有 4 秒。这还没算 nginx 的 `worker_connections 1024`
+（2000 个客户端在 nginx 层就放不下）与 `somaxconn 128`（backlog 被截断）。
+
+**缺什么**：模型没算 nginx 的 `worker_connections` / `worker_rlimit_nofile`；
+生产 Pod 实测（2026-12-15）`worker_processes 1`、`worker_connections 1024`、`somaxconn 128`——
+**2000 并发在生产有四处放不下**（nginx 连接数、listen backlog、worker 数、60s 读超时），
+要成立这四处都得改。活性（worker 会不会被永久占住）不在本族，见 S5。
 
 ## S4 持续 10 QPS
 

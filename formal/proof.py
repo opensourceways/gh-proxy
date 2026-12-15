@@ -41,7 +41,8 @@ Z3 只保证公式推得对。公式里的批处理假设（每批 W 个同时�
 """
 
 # Third Party Libraries
-from z3 import ForAll, Implies, IntVal, Not, Real, RealVal, Solver, sat, unknown, unsat
+from z3 import (ForAll, Implies, Int, IntVal, Not, Real, RealVal, Solver,
+                sat, unknown, unsat)
 
 PROVED, REFUTED, UNKNOWN = "proved", "refuted", "unknown"
 
@@ -63,33 +64,47 @@ def _decide(claim):
 
 
 def theorems(cfg):
-    """返回 ([(性质, 名字, 一句陈述, claim)], 上下文数字)。"""
+    """返回 ([(性质, 名字, 陈述, claim)], 上下文)。
+
+    上界不硬编码：由配置推出
+        batches = ceil(N/W)
+        limit   = min(uwsgi_read_timeout, 排空窗口)
+        max_t   = limit // batches          ← 上游最多能慢到几秒
+        budget  = (limit - batches×max_t)/batches   ← 每请求开销还剩多少
+    """
     batches = -(-cfg["requests"] // cfg["workers"])  # ceil(N/W)
-    window = cfg["consume_window"]
-    target_t = 9                      # 声称「上游 9 秒仍排得完」的那个 T
-    c_max = (window - batches * target_t) / batches   # = 11/21 ≈ 0.524
-    c = Real("c")
-    b, w, t = RealVal(batches), RealVal(window), RealVal(target_t)
-    # 精确有理数：c_max = (window − batches×target_t) / batches = 33/63 = 11/21
-    budget = (RealVal(window) - b * t) / b
+    limit = min(cfg["read_timeout"], cfg["consume_window"])
+    max_t = limit // batches
+    budget = (limit - batches * max_t) / batches
+
+    t, c = Int("T"), Real("c")
+    b, lim = IntVal(batches), IntVal(limit)
+    budget_expr = (RealVal(limit) - RealVal(batches * max_t)) / RealVal(batches)
 
     items = [
+        ("S3-03", "drain_bound",
+         f"∀T≥0：{batches}×T ≤ {limit}  ⟺  T ≤ {max_t}",
+         ForAll([t], Implies(t >= 0, (b * t <= lim) == (t <= IntVal(max_t))))),
         ("S3-03", "overhead_budget",
-         f"∀c≥0：{batches}×({target_t} + c) ≤ {window}  ⟺  c ≤ {c_max:.3f}",
-         ForAll([c], Implies(c >= 0, (b * (t + c) <= w) == (c <= budget)))),
-        ("S3-03", "over_budget_T",
-         f"∀c≥0：{batches}×({target_t + 1} + c) > {window}（T 无法再放宽）",
-         ForAll([c], Implies(c >= 0, b * (RealVal(target_t + 1) + c) > w))),
+         f"∀c≥0：{batches}×({max_t} + c) ≤ {limit}  ⟺  c ≤ {budget:.3f}",
+         ForAll([c], Implies(c >= 0,
+                             (RealVal(batches) * (RealVal(max_t) + c) <= RealVal(limit))
+                             == (c <= budget_expr)))),
+        ("S3-03", "bound_tight",
+         f"∀c≥0：{batches}×({max_t + 1} + c) > {limit}（T 无法再放宽）",
+         ForAll([c], Implies(c >= 0,
+                             RealVal(batches) * (RealVal(max_t + 1) + c) > RealVal(limit)))),
         ("S3-02", "read_timeout_covers_queue",
-         f"∀c∈[0,{c_max:.3f}]：{batches}×({target_t} + c) ≤ uwsgi_read_timeout "
+         f"∀c∈[0,{budget:.3f}]：{batches}×({max_t} + c) ≤ uwsgi_read_timeout "
          f"{cfg['read_timeout']}s",
-         ForAll([c], Implies((c >= 0) & (c <= budget),
-                             b * (t + c) <= RealVal(cfg["read_timeout"])))),
+         ForAll([c], Implies((c >= 0) & (c <= budget_expr),
+                             RealVal(batches) * (RealVal(max_t) + c)
+                             <= RealVal(cfg["read_timeout"])))),
     ]
-    return items, {"batches": batches, "target_t": target_t, "c_max": c_max}
+    return items, {"batches": batches, "max_t": max_t, "budget": budget, "limit": limit}
 
 
-def run(result, cfg):
+def run(result, cfg, report_measured=True):
     """跑全部定理；refuted 记违反，unknown 记无结论。"""
     items, ctx = theorems(cfg)
     for prop, name, statement, claim in items:
@@ -103,11 +118,13 @@ def run(result, cfg):
             print(f"  未证出 {name}：{statement}；Z3 返回 unknown（{detail}）——按无结论处理")
             result.incomplete = True
 
+    if not report_measured:
+        return
     measured = MEASURED_DRAIN_SECONDS / ctx["batches"] - cfg["delay"]
-    verdict = "在预算内" if measured <= ctx["c_max"] else "超出预算"
+    verdict = "在预算内" if measured <= ctx["budget"] else "超出预算"
     print(f"  实测每请求开销 ≈ {measured:.3f}s（{MEASURED_DRAIN_SECONDS}s / {ctx['batches']} 批 "
-          f"− 上游 {cfg['delay']}s），预算 {ctx['c_max']:.3f}s → {verdict}")
-    if measured > ctx["c_max"]:
+          f"− 上游 {cfg['delay']}s），预算 {ctx['budget']:.3f}s → {verdict}")
+    if measured > ctx["budget"]:
         result.violate("S3-03",
-                       f"实测开销 {measured:.3f}s 超过预算 {ctx['c_max']:.3f}s，"
-                       f"上游 {ctx['target_t']}s 排不完")
+                       f"实测开销 {measured:.3f}s 超过预算 {ctx['budget']:.3f}s，"
+                       f"上游 {ctx['max_t']}s 排不完")

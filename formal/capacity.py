@@ -23,27 +23,33 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 
+# Local Modules
+from .spec import Result  # noqa: E402
+
 CONTAINER_SOMAXCONN = 4096   # 容器实测，见 tests/integration/ACCEPTANCE.md
 PROD_SOMAXCONN = 128         # 生产 Pod 实测 2026-12-14
+PROD_WORKERS = 16            # 生产常态 worker 数（UWSGI_CHEAPER_INITIAL=16，实测 17 进程）
 
 
-def deployment_config(somaxconn=None):
+def deployment_config(somaxconn=None, workers=None, read_timeout=None):
     sys.path.insert(0, str(REPO / "scripts"))
     import container_check
 
     conf = (REPO / "tests" / "integration" / "nginx.prod.conf").read_text(encoding="utf-8")
     # 注意：PROD_ENV 的 UWSGI_PROCESSES 是上限；生产常态只有 16 个 worker（CHEAPER_INITIAL=16），
     # 模型按上限算，对并发处理能力偏乐观一倍。
-    read_timeout = re.search(r"uwsgi_read_timeout\s+(\d+)s", conf)
+    read_timeout_match = re.search(r"uwsgi_read_timeout\s+(\d+)s", conf)
     if somaxconn is None:
         somaxconn = os.environ.get("SOMAXCONN", CONTAINER_SOMAXCONN)
     return {
-        "workers": int(container_check.PROD_ENV["UWSGI_PROCESSES"]),
+        "workers": int(workers if workers is not None
+                       else container_check.PROD_ENV["UWSGI_PROCESSES"]),
         "listen": int(container_check.PROD_ENV["UWSGI_LISTEN"]),
         "requests": container_check.BURST,
         "delay": container_check.ORIGIN_DELAY,
         "consume_window": container_check.CONSUME_WINDOW,
-        "read_timeout": int(read_timeout.group(1)) if read_timeout else 60,
+        "read_timeout": int(read_timeout if read_timeout is not None
+                            else (read_timeout_match.group(1) if read_timeout_match else 60)),
         "somaxconn": int(somaxconn),
     }
 
@@ -91,8 +97,24 @@ def run(result):
     from . import proof
     proof.run(result, cfg)
 
-    prod = deployment_config(PROD_SOMAXCONN)
-    prod_backlog, prod_wait, prod_drain, prod_ok = _describe(prod)
-    verdict = "成立" if prod_backlog >= prod["requests"] else "**不成立**"
-    print(f"  生产 profile（只打印，somaxconn={prod['somaxconn']}）："
-          f"backlog={prod_backlog} 最大排队等待 {prod_wait}s 排空 {prod_drain}s → {verdict}")
+    for label, cfg2 in (
+        ("生产实测（W=16, somaxconn=128, read_timeout=60s）",
+         deployment_config(PROD_SOMAXCONN, PROD_WORKERS, 60)),
+        ("W=16 其余取容器值（W=16, somaxconn=4096, read_timeout=600s）",
+         deployment_config(CONTAINER_SOMAXCONN, PROD_WORKERS, 600)),
+    ):
+        backlog2, wait2, drain2, _ = _describe(cfg2)
+        limits = []
+        if backlog2 < cfg2["requests"]:
+            limits.append(f"backlog {backlog2} < {cfg2['requests']}")
+        if cfg2["read_timeout"] < wait2:
+            limits.append(f"read_timeout {cfg2['read_timeout']}s < 排队 {wait2}s")
+        if drain2 > cfg2["consume_window"]:
+            limits.append(f"排空 {drain2}s > 窗口 {cfg2['consume_window']}s")
+        verdict2 = "成立" if not limits else "**不成立**：" + "；".join(limits)
+        print(f"  {label}：backlog={backlog2} 排队={wait2}s 排空={drain2}s → {verdict2}")
+
+        # 把这条配置的上界也证一遍（只打印，不参与判定）
+        scratch = Result(["S3-01", "S3-02", "S3-03"])
+        print(f"  ↑ 该配置的 Z3 结论：")
+        proof.run(scratch, cfg2, report_measured=False)
