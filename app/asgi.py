@@ -34,7 +34,7 @@ try:
 except ImportError:  # pragma: no cover - 只在容器内生效
     import main as core
 
-CONNECT_TIMEOUT = float(os.getenv("GH_PROXY_CONNECT_TIMEOUT", "10"))
+CONNECT_TIMEOUT = float(os.getenv("GH_PROXY_CONNECT_TIMEOUT", "30"))
 READ_TIMEOUT = float(os.getenv("GH_PROXY_READ_TIMEOUT", "300"))
 MAX_INFLIGHT = int(os.getenv("GH_PROXY_MAX_INFLIGHT", "2000"))
 CHUNK_SIZE = core.CHUNK_SIZE
