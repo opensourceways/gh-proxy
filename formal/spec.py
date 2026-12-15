@@ -13,9 +13,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 SPECS = REPO / "doc" / "specs.md"
 
-# 模型实现的性质编号；顺序必须与规约里 `## S1-01` 的出现顺序一致
-PROPERTIES = ("S1-01", "S1-02", "S1-03", "S1-04", "S2-09",
-              "S3-01", "S3-02", "S3-03")
+# 被建模（形式化）的性质编号；顺序必须与规约里 `## S3-0x` 的出现顺序一致。
+# 穷举矩阵里的性质（S1-01..04、S2-09）与 TLA+ 的 S5-01 不在这里。
+PROPERTIES = ("S3-01", "S3-02", "S3-03")
 
 
 class SpecError(Exception):
@@ -41,3 +41,17 @@ def current_blob(path):
         capture_output=True, text=True, check=True,
     )
     return out.stdout.strip()
+
+
+class Result:
+    """结论累计：每条性质的违反次数、首个反例、是否无结论。"""
+
+    def __init__(self, properties):
+        self.counts = {name: 0 for name in properties}
+        self.first = {}
+        self.total = 0
+        self.incomplete = False
+
+    def violate(self, name, detail):
+        self.counts[name] += 1
+        self.first.setdefault(name, detail)

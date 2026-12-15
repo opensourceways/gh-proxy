@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""形式化检查入口：读规约 → STALE → 跑三个模型 → 三态结论与退出码。
+"""形式化检查入口：读规约 → STALE → 跑容量模型与 Z3 证明 → 退出码。
 
     python scripts/formal_check.py                  # 跑全部 8 条性质
     python scripts/formal_check.py --deadline 30    # 改单次枚举时限
@@ -33,15 +33,13 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 # Local Modules
-from formal import capacity, passthrough, spec, unreachable  # noqa: E402
-from formal.runtime import Harness, Result  # noqa: E402
+from formal import capacity, spec  # noqa: E402
+from formal.spec import Result  # noqa: E402
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--deadline", type=float, default=120.0,
-                        help="单次枚举时限（秒），超时判「无结论」")
-    args = parser.parse_args()
+    parser.parse_args()
 
     try:
         modeled, recorded = spec.read_spec()
@@ -56,12 +54,8 @@ def main() -> int:
         print("模型没跟上代码：复审这 5 条性质后更新 doc/specs.md 的 blob 行。")
         return 2
 
-    result = Result(spec.PROPERTIES)
-    with Harness() as harness:
-        started = time.monotonic()  # 时限只算枚举，不算起服务
-        passthrough.run(harness, result, started, args.deadline)
-        if not result.incomplete:
-            unreachable.run(harness, result, started, args.deadline)
+    result = spec.Result(spec.PROPERTIES)
+    started = time.monotonic()
     capacity.run(result)
 
     elapsed = time.monotonic() - started
@@ -76,10 +70,10 @@ def main() -> int:
                 print(f"  {name} 首个反例：{result.first[name]}")
         return 1
     if result.incomplete:
-        print(f"FORMAL_RESULT: incomplete（跑完 {result.total} 个组合后超时）")
-        print("⚠️ 无结论 ≠ 通过：拦合并（退出 3）。收紧界限或修脚本后重跑。")
+        print("FORMAL_RESULT: incomplete（有定理没证出来）")
+        print("⚠️ 无结论 ≠ 通过：拦合并（退出 3）。收紧断言或换更强的求解器设置。")
         return 3
-    print(f"FORMAL_RESULT: bounded-pass（{result.total} 个组合全部满足，{elapsed:.2f}s）")
+    print(f"FORMAL_RESULT: proved（容量三条成立且定理全部证出，{elapsed:.2f}s）")
     return 0
 
 

@@ -19,9 +19,9 @@
 import os
 import re
 import sys
+from pathlib import Path
 
-# Local Modules
-from .runtime import REPO
+REPO = Path(__file__).resolve().parents[1]
 
 CONTAINER_SOMAXCONN = 4096   # 容器实测，见 tests/integration/ACCEPTANCE.md
 PROD_SOMAXCONN = 128         # 生产 Pod 实测 2026-12-14

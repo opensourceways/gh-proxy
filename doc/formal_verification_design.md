@@ -14,9 +14,10 @@
 下文标「文章」的地方，引文见
 [reference/formal-verification-getting-started.md](./reference/formal-verification-getting-started.md)。
 
-**本 PR 的范围**：搬设计 + 9 条有模型的性质（应用层 6 条 + 部署容量 3 条）+ `formal/` 模型代码
+**本 PR 的范围**：搬设计 + 形式化建模 4 条性质（部署容量 3 条 + 活性 1 条）+ 穷举矩阵 5 条（S1-01…04、S2-09，放在 `tests/`）+ `formal/` 模型代码
 + CI 的 `formal` job，四种结论（界限内通过 / violation / stale / 无结论）都能实跑。
-S1 / S2-09 是有界穷举；S3 的容量上界由 **Z3 对 ∀T≥0 证明**（`formal/proof.py`）；
+S1 / S2-09 是**有界穷举测试**（在 `tests/`，跑 pytest job，不是形式化验证）；
+S3 的容量上界由 **Z3 对 ∀T≥0 证明**（`formal/proof.py`）；
 S5 的活性由 **TLA+ 模型检测**（`formal/tla/GhProxyWorkers.tla`，TLC）检查。
 入选标准与第一批性质由 maintainer 于 2026-12-14 签下（D5）。S1 / S2-09 直接跑真实代码
 （有界穷举）；S3 的容量上界用 Z3 证明。预埋退化的敏感度验证已实跑（`doc/specs.md` 附录）；D12 的
@@ -43,7 +44,7 @@ S5 的活性由 **TLA+ 模型检测**（`formal/tla/GhProxyWorkers.tla`，TLC）
 
 | 步 | 谁做 | 产物 | 本仓库对应 |
 |---|---|---|---|
-| 1 Generate Specifications | agent 起草，人给目标 | 性质 + 条件 + 假设 | `doc/specs.md`（有模型的性质）+ 用例上方的 `# 性质：S1-01` 声明（D1、D2） |
+| 1 Generate Specifications | agent 起草，人给目标 | 性质 + 条件 + 假设 | `doc/specs.md`（被建模的性质）+ 用例上方的 `# 性质：S1-01` 声明（D1、D2） |
 | 2 Build Models | agent | 模型 + 界限 | `formal/`（有界穷举 + `proof.py` 的 Z3 定理） |
 | 3 Run Formal Verification | CI（本仓库）；文章里是 agent | 反例 / 界限内通过 / 未完成 | `formal` job：有界穷举 + Z3 证明（D9） |
 | 4 Generate Test Cases | agent 起草并跑复现（机械动作）；人确认怎么处置 | e2e 用例 | `tests/`（D10） |
@@ -59,7 +60,7 @@ S5 的活性由 **TLA+ 模型检测**（`formal/tla/GhProxyWorkers.tla`，TLC）
 
 | 判据 | 性质 |
 |---|---|
-| pytest 离线套件 | 已有：真实实现上的点性质 |
+| pytest 离线套件 | 已有：真实实现上的点性质 + 5 条穷举矩阵（S1-01…04、S2-09） |
 | mutation_check | 已有：用例对已知退化是否敏感 |
 | online | 已有：自起服务 + 真实上游 |
 | formal | 新增：先 STALE，再跑模型与 Z3 证明（D9） |
@@ -162,10 +163,11 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 
 ### 2.8 `formal/` 到底是什么：两种东西，别混
 
-| | 对真实 SUT 的有界穷举 | 解析模型 | 状态机模型 |
+| | 穷举测试（不是形式化验证） | 解析模型 + 证明 | 状态机模型 |
 |---|---|---|---|
-| 代码 | `formal/passthrough.py`、`formal/unreachable.py` | `formal/capacity.py`、`formal/proof.py` | `formal/tla/GhProxyWorkers.tla` |
-| 工具 | 无（直接跑真实代码） | Z3（SMT） | TLC（模型检测） |
+| 代码 | `tests/test_passthrough_matrix.py`、`tests/test_unreachable_matrix.py` | `formal/capacity.py`、`formal/proof.py` | `formal/tla/GhProxyWorkers.tla` |
+| 工具 | pytest（直接跑真实代码） | Z3（SMT） | TLC（模型检测） |
+| 算形式化验证吗 | **不算**：只在枚举到的点上给结论 | 算 | 算 |
 | 验什么 | `formal/runtime.py` 起真实 `app/main.py`，在界限内穷举输入组合 | 排队算术，不跑服务 |
 | 违反意味着 | **已经是真实复现**；只有「假上游 / 假设不现实」会造成假阳性 | 模型与现实可能对不上，要复现 | 状态机抽象是否覆盖真实并发（含公平性假设是否现实） |
 | STALE 意味着 | 复审：新加的分支还在界限与假设的覆盖里吗 | 复审：公式还匹配运行时吗 | 复审：状态机还匹配运行时的并发结构吗 |
@@ -223,9 +225,9 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 | 改坏验证 | `tests/mutation_registry.py`（10 行）、`scripts/mutation_check.py` | 用例对某个已知改坏敏感吗 |
 | 在线层 | `tests/test_online.py`（3 条） | 真实上游下的行为是否与离线一致 |
 
-实跑（2026-12-14）：`pytest -m 'not integration and not online'` 49 passed（其中元测试 10 条）、
-`mutation_check` 10 行通过、`formal` bounded-pass 5802 组合；性质 34 条（31 条有用例声明 +
-3 条部署）/ 用例 29 条。
+实跑（2026-12-15）：`pytest -m 'not integration and not online'` 54 passed（含 5 条穷举矩阵，20s）、
+`mutation_check` 10 行通过、`formal` proved（Z3 三条定理）、`tla` 两份配置符合预期；
+性质 35 条 / 用例 29 条。
 
 缺的一层：**没有任何东西去搜索"人还没想到的违反"，也没有任何东西在代码改动后
 重新检查"性质是否还成立"。** 这是文章第 3 步（运行验证）和"同步回模型"的缺位。
@@ -234,11 +236,12 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 
 - **35 条性质**（S1 22 + S2 9 + S3 3 + S5 1；S4 还没有性质），29 条用例逐条声明它锁的性质；
 - 10 条性质有改坏登记行（每条恰好 1 行）；
-- 9 条性质有模型（`S1-01`…`S1-04`、`S2-09`、`S3-01`…`S3-03`、`S5-01`），其余 26 条只有用例；
+- **4 条性质被形式化建模**（`S3-01`…`S3-03` 用 Z3、`S5-01` 用 TLA+）；另有 5 条**穷举矩阵**
+  （`S1-01`…`S1-04`、`S2-09`，在 `tests/`，不是形式化验证）；其余 26 条只有单点用例；
 - S4（持续 10 QPS）、nginx 访问日志一侧、并发上限、连接复用、断开释放：
   没有性质也没有用例；S5-01 有模型但**被违反**（当前实现没有回源超时）。
 
-第 1 步的产出就是这些性质：有模型的写在 `doc/specs.md`，单点性质写在用例上方那一行。
+第 1 步的产出就是这些性质：被建模的写在 `doc/specs.md`，穷举矩阵与单点性质写在用例上方那一行。
 
 ---
 
@@ -247,7 +250,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 ### D1 判据单元是「性质」
 
 - **主张**：判据（用例 / 模型 / 改坏）挂在性质上。用例在上方声明它锁的性质
-  `# 性质：S1-01 <一句话>`；有模型的性质在 `doc/specs.md` 写四段。
+  `# 性质：S1-01 <一句话>`；被建模的性质在 `doc/specs.md` 写四段。
 - **依据**：一条「要保证」常含多句断言（白名单收敛 / 黑名单通配 / 命中 403），
   拆成 `S2-04`、`S2-05`、`S2-06` 之后，每条性质才是一句可判定的断言（见第 5 节）。
 - **代价**：拆句有主观性，需要评审规则。
@@ -256,7 +259,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 
 ### D2 性质放哪：有模型的进 `doc/specs.md`，单点的写在用例上方
 
-- **主张**：有模型的性质（条件 / 假设 / 界限 / 结论）写在 `doc/specs.md`；
+- **主张**：被建模的性质（条件 / 假设 / 界限 / 断言）写在 `doc/specs.md`；
   单点性质只写用例上方那一行 `# 性质：S1-01 <一句话>`。
 - **依据**：`formal/spec.py` 要从 `doc/specs.md` 按行抓 `被建模文件`、`blob` 和
   `## S1-01` 的顺序；单点性质没有界限和假设可写，四段是空的。
@@ -303,7 +306,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 - **依据**：PR #8 正文写明异步重写会动视图、响应构造与回源客户端，风险是"改完之后悄悄少了
   一条原来成立的行为"；S1-11（上游错误原样透传）有用例但没有改坏行，S1-01 原来只有单点采样。
 - **代价**：4 条性质共用一个模型，模型与 `app/main.py` 的 blob 绑定，代码一改就 stale。
-  （现在 8 条有模型的性质：5 条应用层共用两个模型，3 条部署共用一个模型。）
+  （现在被形式化建模的是 4 条：S3-01…03 共用一个容量模型，S5-01 用 TLA+。）
 - **备选**：先做纯函数 `check_url` 的接受集合（更便宜）。不采纳：它不在重写要动的面上。
 - **我的判断**（标准与第一批由人签；"为什么先做透传"是我提的，依据如上）。
 
@@ -421,7 +424,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 | `.agents/skills/intent-case-review/` | 语义评审 skill | **已删**（它的步骤依赖已删除的意图台账） |
 | `doc/meta_test.md` | 判据规则（四道关） | 已改（修过期描述、删旧场景引用） |
 | `doc/scenario_model.md`、`doc/test_case_design.md`、`doc/regression_scenarios.md` | 旧 CAP/SC 分层与 REG 表 | **已删** |
-| `doc/specs.md` | 性质（声明式输入），四段式（D2、D6）；按四条 spec 分节 | **已落地 8 条有模型的性质**（应用层 5 + 部署 3） |
+| `doc/specs.md` | 性质（声明式输入），四段式（D2、D6）；按五条 spec 分节 | **被建模 4 条 + 穷举矩阵 5 条的规格** |
 | `formal/` | 模型代码：`passthrough.py`（透传族）、`unreachable.py`（上游不可达族）、`capacity.py`（部署容量族）、`spec.py`（读规约 + STALE）、`runtime.py`（起服务与记账） | **已落地** |
 | `scripts/formal_check.py` | 入口（CLI）：读规约 → STALE → 跑三个模型 → 退出码 0 / 1 / 2 / 3 / 4（D4、D9） | **已落地** |
 | `.github/workflows/test.yaml` | `formal` job、`container` job | **已落地** |

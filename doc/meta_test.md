@@ -95,7 +95,7 @@ python scripts/mutation_check.py --only S1-01
 
 | job | 命令 |
 |---|---|
-| `pytest` | `pytest tests -q -m 'not integration and not online'`、`python scripts/mutation_check.py` |
+| `pytest` | `pytest tests -q -m 'not integration and not online'`（含 S1/S2 的穷举矩阵，约 20s）、`python scripts/mutation_check.py` |
 | `formal` | `python scripts/formal_check.py`（退出码 0 / 1 / 2 / 3 / 4，见设计 §2.6） |
 | `tla` | 装 JDK 17 与 `tla2tools.jar` 后跑 `python scripts/tla_check.py`（两份配置：一份必须通过、一份必须违反） |
 | `container` | `docker build` + `python scripts/container_check.py --image gh-proxy:ci` |
