@@ -3,7 +3,8 @@
 
     python scripts/tla_check.py
 
-模型：`formal/tla/GhProxyWorkers.tla`（worker 占用与活性）
+模型：`formal/tla/GhProxyWorkers.tla`（worker 占用与活性）；
+状态机怎么被遍历、活性怎么靠找环判定，见该模块头注释。
 
 | 配置 | 建模的行为 | 期望 |
 |---|---|---|
