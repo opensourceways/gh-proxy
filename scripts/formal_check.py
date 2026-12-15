@@ -1,0 +1,97 @@
+# -*- coding: utf-8 -*-
+"""形式化检查入口：读规约 → STALE → 跑容量模型与 Z3 证明 → 退出码。
+
+    python scripts/formal_check.py                  # 跑全部 8 条性质
+    python scripts/formal_check.py --deadline 30    # 改单次枚举时限
+
+规约在 `doc/specs.md`（声明式输入），模型在 `formal/`：
+
+- `formal/passthrough.py`：透传族，9 状态码 × 64 头子集 × 5 种 body = 5760 组合，另加 6 个客户端变体；
+- `formal/unreachable.py`：上游不可达族，2 × 3 × 2 × 3 = 36 组合；
+- `formal/capacity.py`：C 部署容量模型，排队算术。
+
+结论与退出码（设计 D4）：
+
+| 结论 | 退出码 |
+|---|---|
+| violation（找到反例） | 1 |
+| stale（模型与代码不同步） | 2 |
+| 无结论（超时没跑完） | 3 |
+| config-error（规约与模型对不上） | 4 |
+| 界限内通过 | 0 |
+
+结论只打印进 CI 日志与 job summary，不写回 `doc/specs.md`。
+"""
+
+# Standard Library
+import argparse
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+
+# Local Modules
+from formal import capacity, spec  # noqa: E402
+from formal.spec import Result  # noqa: E402
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--workers", type=int, help="单独判定一组配置：worker 数")
+    parser.add_argument("--read-timeout", type=int, help="uwsgi_read_timeout（秒）")
+    parser.add_argument("--somaxconn", type=int, help="net.core.somaxconn")
+    parser.add_argument("--listen", type=int, help="uwsgi listen backlog")
+    parser.add_argument("--connections", type=int, help="nginx 可用连接总数")
+    parser.add_argument("--upstream", type=int, help="上游单请求耗时（秒），默认取 fixture 的 8")
+    args = parser.parse_args()
+
+    try:
+        modeled, recorded = spec.read_spec()
+    except spec.SpecError as exc:
+        print(f"FORMAL_RESULT: config-error（{exc}）")
+        return 4
+
+    current = spec.current_blob(modeled)
+    if current != recorded:
+        print(f"FORMAL_RESULT: stale（{modeled} 的 blob 变了："
+              f"规约记 {recorded[:12]}，当前 {current[:12]}）")
+        print("模型没跟上代码：复审这 5 条性质后更新 doc/specs.md 的 blob 行。")
+        return 2
+
+    if args.workers:
+        cfg = capacity.deployment_config(
+            somaxconn=args.somaxconn, workers=args.workers,
+            read_timeout=args.read_timeout, listen=args.listen,
+            connections=args.connections)
+        if args.upstream:
+            cfg["delay"] = args.upstream
+        judged = capacity.run_profile(cfg)
+        return 1 if any(judged.counts.values()) else 0
+
+    result = spec.Result(spec.PROPERTIES)
+    started = time.monotonic()
+    capacity.run(result)
+
+    elapsed = time.monotonic() - started
+    for name in spec.PROPERTIES:
+        mark = "OK" if not result.counts[name] else f"违反 {result.counts[name]} 次"
+        print(f"  {name}  {mark}")
+
+    if any(result.counts.values()):
+        print("FORMAL_RESULT: violation")
+        for name in spec.PROPERTIES:
+            if result.counts[name]:
+                print(f"  {name} 首个反例：{result.first[name]}")
+        return 1
+    if result.incomplete:
+        print("FORMAL_RESULT: incomplete（有定理没证出来）")
+        print("⚠️ 无结论 ≠ 通过：拦合并（退出 3）。收紧断言或换更强的求解器设置。")
+        return 3
+    print(f"FORMAL_RESULT: proved（容量三条成立且定理全部证出，{elapsed:.2f}s）")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
