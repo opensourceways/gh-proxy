@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """改坏验证：不做改坏时用例必须绿，改坏后必须红。
 
-用法：``python scripts/mutation_check.py [--only INT-04]``
+用法：``python scripts/mutation_check.py [--only S1-01]``
 
 对每条登记行：
 1. 用原代码跑 ``must_fail``，必须通过；
@@ -35,22 +35,22 @@ def run_case(case: str, cwd: Path, pythonpath: str = "") -> subprocess.Completed
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--only", default="", help="只跑某条意图，如 INT-04")
+    parser.add_argument("--only", default="", help="只跑某条性质，如 S1-01")
     args = parser.parse_args()
 
     source = (REPO / "app" / "main.py").read_text(encoding="utf-8")
     failures = []
     for row in ROWS:
-        if args.only and row["intent"] != args.only:
+        if args.only and row["property"] != args.only:
             continue
         hits = source.count(row["find"])
         if hits != 1:
-            failures.append(f"{row['intent']}: find 出现 {hits} 次（必须恰好 1 次）")
+            failures.append(f"{row['property']}: find 出现 {hits} 次（必须恰好 1 次）")
             continue
 
         normal = run_case(row["must_fail"], REPO)
         if normal.returncode != 0:
-            failures.append(f"{row['intent']}: 未改坏时用例就红 -> {row['must_fail']}")
+            failures.append(f"{row['property']}: 未改坏时用例就红 -> {row['must_fail']}")
             continue
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -62,14 +62,14 @@ def main() -> int:
             case_path = REPO / row["must_fail"].replace("::", "::")
             broken = run_case(str(case_path), Path(tmp), pythonpath=str(REPO))
         if broken.returncode == 0:
-            failures.append(f"{row['intent']}: 改坏后用例仍然绿 -> {row['must_fail']}")
+            failures.append(f"{row['property']}: 改坏后用例仍然绿 -> {row['must_fail']}")
         else:
-            print(f"OK  {row['intent']}  改坏后变红：{row['must_fail']}")
+            print(f"OK  {row['property']}  改坏后变红：{row['must_fail']}")
 
     if failures:
         print("\n".join("FAIL " + f for f in failures), file=sys.stderr)
         return 1
-    print(f"全部通过（{len([r for r in ROWS if not args.only or r['intent'] == args.only])} 行）")
+    print(f"全部通过（{len([r for r in ROWS if not args.only or r['property'] == args.only])} 行）")
     return 0
 
 

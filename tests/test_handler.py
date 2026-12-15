@@ -5,7 +5,7 @@
 import pytest
 
 
-# 意图：01
+# 性质：S2-03 不匹配的路径返回 403 `Invalid input.`，不进代理
 def test_invalid_path_is_rejected(client, gh):
     resp = client.get("/not-a-github-url")
 
@@ -13,7 +13,7 @@ def test_invalid_path_is_rejected(client, gh):
     assert b"Invalid input." in resp.data
 
 
-# 意图：02
+# 性质：S2-04 黑名单精确命中返回 403 且不进代理
 def test_black_list_blocks_repo(client, gh, monkeypatch):
     monkeypatch.setattr(gh, "black_list", [("octocat", "Hello-World")])
 
@@ -23,7 +23,7 @@ def test_black_list_blocks_repo(client, gh, monkeypatch):
     assert b"Forbidden by black list." in resp.data
 
 
-# 意图：02
+# 性质：S2-05 黑名单支持 `*/repo` 通配命中
 def test_black_list_supports_wildcard_repo(client, gh, monkeypatch):
     monkeypatch.setattr(gh, "black_list", [("*", "Hello-World")])
 
@@ -32,7 +32,7 @@ def test_black_list_supports_wildcard_repo(client, gh, monkeypatch):
     assert resp.status_code == 403
 
 
-# 意图：02
+# 性质：S2-06 白名单未命中返回 403
 def test_white_list_blocks_unlisted_repo(client, gh, monkeypatch):
     monkeypatch.setattr(gh, "white_list", [("someoneelse", "repo")])
 
@@ -42,7 +42,7 @@ def test_white_list_blocks_unlisted_repo(client, gh, monkeypatch):
     assert b"Forbidden by white list." in resp.data
 
 
-# 意图：03
+# 性质：S2-07 pass_list 命中只做 302，不发起上游请求
 def test_pass_list_redirects_instead_of_proxying(client, gh, monkeypatch):
     monkeypatch.setattr(gh, "pass_list", [("octocat", "Hello-World")])
 
@@ -54,7 +54,7 @@ def test_pass_list_redirects_instead_of_proxying(client, gh, monkeypatch):
     )
 
 
-# 意图：07
+# 性质：S1-08 jsdelivr 模式下 blob 改写成 `@` 形态并指向 cdn.jsdelivr.net
 def test_jsdelivr_redirects_blob_urls(client, gh, monkeypatch):
     monkeypatch.setattr(gh, "jsdelivr", 1)
 
@@ -66,7 +66,7 @@ def test_jsdelivr_redirects_blob_urls(client, gh, monkeypatch):
     )
 
 
-# 意图：07
+# 性质：S1-09 jsdelivr 模式下 raw 指向 cdn.jsdelivr.net 并保留 `@ref`
 def test_jsdelivr_redirects_raw_urls(client, gh, monkeypatch):
     monkeypatch.setattr(gh, "jsdelivr", 1)
 
@@ -78,7 +78,7 @@ def test_jsdelivr_redirects_raw_urls(client, gh, monkeypatch):
     assert location.endswith("/a.txt")
 
 
-# 意图：10
+# 性质：S1-13 `GET /?q=<url>` 302 到 `/<url>`
 def test_index_redirects_query_to_path(client, gh):
     resp = client.get("/?q=github.com/octocat/Hello-World/archive/master.zip")
 
@@ -88,7 +88,7 @@ def test_index_redirects_query_to_path(client, gh):
     )
 
 
-# 意图：10
+# 性质：S1-12 `GET /` 返回落地页
 def test_index_serves_landing_page(client, gh):
     resp = client.get("/")
 
@@ -96,7 +96,7 @@ def test_index_serves_landing_page(client, gh):
     assert b"gh-proxy index" in resp.data
 
 
-# 意图：10
+# 性质：S1-14 `/favicon.ico` 返回图标
 def test_favicon_is_served(client, gh):
     resp = client.get("/favicon.ico")
 

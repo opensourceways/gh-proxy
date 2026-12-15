@@ -20,7 +20,7 @@ from app import main as ghproxy
         ("https://gist.githubusercontent.com/octocat/abc/raw/a.py", "octocat", None),
     ],
 )
-# 意图：01
+# 性质：S2-01 只接受 GitHub 的五类已知路径形态，author/repo 解析正确
 def test_check_url_accepts_github_paths(url, author, repo):
     match = ghproxy.check_url(url)
 
@@ -40,6 +40,6 @@ def test_check_url_accepts_github_paths(url, author, repo):
         "",
     ],
 )
-# 意图：01
+# 性质：S2-02 站外域、缺 repo、纯 host 一律不匹配
 def test_check_url_rejects_unknown_shapes(url):
     assert ghproxy.check_url(url) is False

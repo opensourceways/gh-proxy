@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 980" width="1500" height="980"
+     font-family="Noto Sans CJK SC, Source Han Sans SC, WenQuanYi Micro Hei, sans-serif">
+  <defs>
+    <marker id="a" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+      <path d="M0,0 L10,4 L0,8 z" fill="#333333"/>
+    </marker>
+    <marker id="ad" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+      <path d="M0,0 L10,4 L0,8 z" fill="#777777"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1500" height="980" fill="#ffffff"/>
+
+  <text x="40" y="42" font-size="22" font-weight="bold" fill="#111111">形式化验证接入 gh-proxy PR #8：文章的五步 + 本仓库的 CI</text>
+  <text x="40" y="66" font-size="13" fill="#666666">上＝文章原图（一次调查）　中＝本仓库的维护扩展（每次 push / PR）　下＝门禁结果</text>
+
+  <!-- ============ Band A: 文章的五步 ============ -->
+  <text x="40" y="104" font-size="14" fill="#888888">① 文章的 Agent Workflow（一次调查）：人给 prompt 定目标，agent 走五步，人可在 1 / 2 / 4 / 5 介入</text>
+
+  <rect x="40" y="150" width="190" height="80" rx="8" fill="#e3f2fd" stroke="#1565c0" stroke-width="1.6"/>
+  <text x="58" y="182" font-size="15" font-weight="bold" fill="#0d47a1">Codebase</text>
+  <text x="58" y="206" font-size="14" fill="#0d47a1">app/main.py</text>
+
+  <rect x="250" y="120" width="1220" height="160" rx="12" fill="#faf5ff" stroke="#7b1fa2" stroke-width="1.6" stroke-dasharray="8 5"/>
+  <text x="270" y="146" font-size="14" font-weight="bold" fill="#6a1b9a">Coding Agent：Codex / Claude Code / Gemini</text>
+
+  <rect x="270" y="160" width="216" height="100" rx="8" fill="#ffffff" stroke="#333333" stroke-width="1.4"/>
+  <text x="284" y="186" font-size="13" font-weight="bold" fill="#111111">1 Generate</text>
+  <text x="284" y="204" font-size="13" font-weight="bold" fill="#111111">Specifications</text>
+  <text x="284" y="228" font-size="11" fill="#555555">agent 起草；人给目标</text>
+  <text x="284" y="246" font-size="11" fill="#555555">（prompt 里点名性质）</text>
+
+  <rect x="511" y="160" width="216" height="100" rx="8" fill="#ffffff" stroke="#333333" stroke-width="1.4"/>
+  <text x="525" y="186" font-size="13" font-weight="bold" fill="#111111">2 Build</text>
+  <text x="525" y="204" font-size="13" font-weight="bold" fill="#111111">Models</text>
+  <text x="525" y="228" font-size="11" fill="#555555">agent：Z3（S3 已用）/ TLA+</text>
+  <text x="525" y="246" font-size="11" fill="#555555">写清假设与界限</text>
+
+  <rect x="752" y="160" width="216" height="100" rx="8" fill="#fff8e1" stroke="#f9a825" stroke-width="2"/>
+  <text x="766" y="186" font-size="13" font-weight="bold" fill="#111111">3 Run Formal</text>
+  <text x="766" y="204" font-size="13" font-weight="bold" fill="#111111">Verification</text>
+  <text x="766" y="228" font-size="11" fill="#555555">本仓库：Z3 + 有界穷举</text>
+  <text x="766" y="246" font-size="11" fill="#555555">本仓库：由 CI 执行</text>
+
+  <rect x="993" y="160" width="216" height="100" rx="8" fill="#ffffff" stroke="#333333" stroke-width="1.4"/>
+  <text x="1007" y="186" font-size="13" font-weight="bold" fill="#111111">4 Generate Test</text>
+  <text x="1007" y="204" font-size="13" font-weight="bold" fill="#111111">Cases</text>
+  <text x="1007" y="228" font-size="11" fill="#555555">from counterexamples</text>
+  <text x="1007" y="246" font-size="11" fill="#555555">人确认怎么处置</text>
+
+  <rect x="1234" y="160" width="216" height="100" rx="8" fill="#ffffff" stroke="#333333" stroke-width="1.4"/>
+  <text x="1248" y="186" font-size="13" font-weight="bold" fill="#111111">5 Fix Bugs</text>
+  <text x="1248" y="228" font-size="11" fill="#555555">agent 提修复；人审</text>
+  <text x="1248" y="246" font-size="11" fill="#555555">改完回写代码</text>
+
+  <line x1="486" y1="210" x2="511" y2="210" stroke="#333333" stroke-width="1.8" marker-end="url(#a)"/>
+  <line x1="727" y1="210" x2="752" y2="210" stroke="#333333" stroke-width="1.8" marker-end="url(#a)"/>
+  <line x1="968" y1="210" x2="993" y2="210" stroke="#333333" stroke-width="1.8" marker-end="url(#a)"/>
+  <line x1="1209" y1="210" x2="1234" y2="210" stroke="#333333" stroke-width="1.8" marker-end="url(#a)"/>
+
+  <line x1="230" y1="185" x2="250" y2="185" stroke="#333333" stroke-width="1.6" marker-end="url(#a)"/>
+  <line x1="250" y1="205" x2="230" y2="205" stroke="#333333" stroke-width="1.6" marker-end="url(#a)"/>
+
+  <!-- Update code 回写 -->
+  <polyline points="1450,210 1480,210 1480,450 135,450 135,230" fill="none" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="1150" y="470" font-size="12" fill="#555555">Update code（原图回边）</text>
+
+  <!-- 人可介入 -->
+  <rect x="340" y="360" width="1040" height="44" rx="8" fill="#ffffff" stroke="#777777" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="600" y="388" font-size="14" fill="#333333">Users can review or intervene（1 / 2 / 4 / 5）</text>
+  <line x1="378" y1="360" x2="378" y2="264" stroke="#777777" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#ad)"/>
+  <line x1="619" y1="360" x2="619" y2="264" stroke="#777777" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#ad)"/>
+  <line x1="1101" y1="360" x2="1101" y2="264" stroke="#777777" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#ad)"/>
+  <line x1="1342" y1="360" x2="1342" y2="264" stroke="#777777" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#ad)"/>
+
+  <!-- ============ Band B: 本仓库的 CI 扩展 ============ -->
+  <text x="40" y="512" font-size="14" fill="#888888">② 本仓库的维护扩展（非文章内容）：CI 在每次 push / PR 执行第 3 步，并重跑既有判据</text>
+
+  <rect x="40" y="530" width="1420" height="150" rx="12" fill="#fafafa" stroke="#999999" stroke-width="1.5" stroke-dasharray="8 5"/>
+  <text x="60" y="556" font-size="14" font-weight="bold" fill="#333333">CI workflow（每次 push / PR）</text>
+
+  <rect x="60" y="570" width="256" height="50" rx="6" fill="#ffffff" stroke="#333333" stroke-width="1.2"/>
+  <text x="74" y="601" font-size="13" fill="#111111">pytest 离线套件（已有）</text>
+
+  <rect x="340" y="570" width="256" height="50" rx="6" fill="#ffffff" stroke="#333333" stroke-width="1.2"/>
+  <text x="354" y="601" font-size="13" fill="#111111">改坏验证（已有）</text>
+
+  <rect x="620" y="570" width="256" height="50" rx="6" fill="#ffffff" stroke="#333333" stroke-width="1.2"/>
+  <text x="634" y="601" font-size="13" fill="#111111">容器级集成（部署层）</text>
+
+  <rect x="900" y="570" width="256" height="50" rx="6" fill="#ffffff" stroke="#333333" stroke-width="1.2"/>
+  <text x="914" y="601" font-size="13" fill="#111111">在线层（已有）</text>
+
+  <rect x="1180" y="570" width="256" height="50" rx="6" fill="#fff8e1" stroke="#f9a825" stroke-width="1.6"/>
+  <text x="1194" y="601" font-size="13" fill="#111111">formal：STALE → 验证器（待定）</text>
+
+  <text x="60" y="650" font-size="12" fill="#555555">formal 内部：先 STALE（blob 哈希比对），再有界穷举（S1 / S2-09）与 Z3 证明（S3）。</text>
+  <text x="60" y="670" font-size="12" fill="#555555">绿/红覆盖四个 job 的全部判据；formal 从「调查」变成「维护」，靠的是这一步每次重跑。</text>
+
+  <line x1="310" y1="680" x2="310" y2="706" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
+
+  <!-- ============ Band C: 结果与去向 ============ -->
+  <text x="40" y="738" font-size="14" fill="#888888">③ CI 结果与去向：门禁只有绿 / 红；红分三种，原因决定回哪一步</text>
+
+  <rect x="40" y="758" width="260" height="80" rx="8" fill="#e8f5e9" stroke="#2e7d32" stroke-width="1.8"/>
+  <text x="56" y="790" font-size="15" font-weight="bold" fill="#1b5e20">绿：界限内通过</text>
+  <text x="56" y="816" font-size="12" fill="#2e7d32">穷举完，未找到反例 → 合并</text>
+
+  <rect x="330" y="758" width="260" height="80" rx="8" fill="#ffebee" stroke="#c62828" stroke-width="1.8"/>
+  <text x="346" y="790" font-size="15" font-weight="bold" fill="#b71c1c">红：violation</text>
+  <text x="346" y="816" font-size="12" fill="#c62828">→ 第 4 步：反例变用例</text>
+
+  <rect x="620" y="758" width="260" height="80" rx="8" fill="#ffebee" stroke="#c62828" stroke-width="1.8"/>
+  <text x="636" y="790" font-size="15" font-weight="bold" fill="#b71c1c">红：stale</text>
+  <text x="636" y="816" font-size="12" fill="#c62828">→ 第 2 步：复审并同步模型</text>
+
+  <rect x="910" y="758" width="260" height="80" rx="8" fill="#ffebee" stroke="#c62828" stroke-width="1.8"/>
+  <text x="926" y="790" font-size="15" font-weight="bold" fill="#b71c1c">红：incomplete</text>
+  <text x="926" y="816" font-size="12" fill="#c62828">→ 第 3 步：收紧界限 / 修脚本</text>
+
+  <rect x="1200" y="758" width="260" height="80" rx="8" fill="#ffffff" stroke="#777777" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="1216" y="790" font-size="15" font-weight="bold" fill="#333333">显式豁免</text>
+  <text x="1216" y="816" font-size="12" fill="#555555">owner + 期限，进可查清单</text>
+
+  <text x="40" y="890" font-size="12" fill="#666666">实线＝正常流　虚线＝回边或人工介入　红色＝拦截　绿色＝放行</text>
+  <text x="40" y="912" font-size="12" fill="#666666">界限示例：S1 5760 组合 + 6 客户端变体；S2-09 36 组合；S3 对 ∀T≥0 证明。</text>
+  <text x="40" y="934" font-size="12" fill="#666666">无结论 ≠ 通过：没跑完（超时 / 状态空间 / unknown）一律按红处理。</text>
+</svg>

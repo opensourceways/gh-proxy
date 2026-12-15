@@ -31,13 +31,71 @@ jobs:
       - name: Run tests
         run: pytest tests -q -m 'not integration and not online'
 
-      # 改坏验证：意图里每句话都要有一条用例，去掉修复后必须变红（见 doc/meta_test.md ③）
+      # 改坏验证：每条性质都要有一条用例，去掉修复后必须变红（见 doc/meta_test.md ③）
       - name: Mutation check
         run: python scripts/mutation_check.py
 
-      # 与 git-cdn 同形态：只报问题、不落盘（标了「通过」却没有用例就红）
-      - name: Intent matrix check
-        run: python scripts/intent_matrix.py --check
+  formal:
+    name: 形式化检查（容量三条的 Z3 证明）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install 'flask>=3,<4' 'requests>=2,<3' 'z3-solver>=4.12'
+
+      # 四态：violation 退出 1、stale 退出 2、无结论退出 3、config-error 退出 4
+      - name: Formal check
+        run: python scripts/formal_check.py
+
+  tla:
+    name: 形式化模型检测（TLA+ 活性）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Fetch tla2tools
+        run: |
+          mkdir -p .tla
+          curl -sSL -o .tla/tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+
+      # fair.cfg 必须通过（有超时 → 活性成立）；nolimit.cfg 必须违反（无超时 → worker 被永久占住）
+      - name: TLA check
+        env:
+          TLA2TOOLS: .tla/tla2tools.jar
+        run: python scripts/tla_check.py
+
+  container:
+    name: 容器级集成测试（生产 nginx.conf + env）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Build image
+        run: docker build -t gh-proxy:ci .
+
+      # C1 大响应头不吞状态码（#2478 回归）；C2 listen 队列满 → 502
+      - name: Container check
+        run: python scripts/container_check.py --image gh-proxy:ci
 
   online:
     name: 在线层（自起服务 + 真实上游）
