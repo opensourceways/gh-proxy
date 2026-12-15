@@ -49,10 +49,10 @@ def find_java():
 def find_jar():
     explicit = os.environ.get("TLA2TOOLS")
     if explicit and Path(explicit).exists():
-        return Path(explicit)
+        return Path(explicit).resolve()  # TLC 的 cwd 是 formal/tla，相对路径会解析错
     for candidate in (REPO / ".tla" / "tla2tools.jar", REPO / "tla2tools.jar"):
         if candidate.exists():
-            return candidate
+            return candidate.resolve()
     return None
 
 
@@ -80,9 +80,9 @@ def main() -> int:
         passed = NO_ERROR in text and out.returncode == 0
         violated = VIOLATED in text
         if expectation == "pass" and not passed:
-            failures.append(f"{config} 应当通过却失败（{why}）")
+            failures.append(f"{config} 应当通过却失败（{why}）\n{text[-1500:]}")
         elif expectation == "fail" and not violated:
-            failures.append(f"{config} 应当被违反却通过了——模型没在检查活性（{why}）")
+            failures.append(f"{config} 应当被违反却通过了——模型没在检查活性（{why}）\n{text[-1500:]}")
         else:
             verdict = "通过" if expectation == "pass" else "违反（预期）"
             print(f"OK  {config}  {verdict}：{why}")
