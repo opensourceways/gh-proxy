@@ -274,15 +274,24 @@ class _TimedAdapter(HTTPAdapter):
         self.poolmanager.pool_classes_by_scheme = classes
 
 
-def _session_request(**kwargs):
-    """每个请求一个 Session（与 requests.request 一致，不复用连接），挂载计时适配器。
+def _new_session():
+    """新建回源用的 Session，挂上计时适配器。
 
-    返回 (response, session, 到响应头的耗时)，调用方负责关闭 session。
+    独立成模块级函数，测试用它替换上游（相当于替换 requests.request）。
     """
     session = requests.Session()
     adapter = _TimedAdapter()
     session.mount('https://', adapter)
     session.mount('http://', adapter)
+    return session
+
+
+def _session_request(**kwargs):
+    """每个请求一个 Session（与 requests.request 一致，不复用连接）。
+
+    返回 (response, session, 到响应头的耗时)，调用方负责关闭 session。
+    """
+    session = _new_session()
     started = time.perf_counter()
     try:
         resp = session.request(**kwargs)
@@ -570,6 +579,24 @@ def handler(u):
         return proxy(u)
 
 
+# 回源失败时，异常文本里会带 URL 与请求头片段。这一段把可能含凭据的部分换掉：
+# userinfo、query 里的 token/sig/key/password、Bearer / Basic 的值。
+# 注意：脱敏是**事后擦除**，规则漏一种就漏一种；S2-09 的界限要跟着扩。
+_SENSITIVE_PAIR = re.compile(
+    r"(?i)([A-Za-z0-9_.~-]*(?:token|auth|secret|sig|key|password|credential)[A-Za-z0-9_.~-]*=)([^&\s'\"]*)")
+
+
+def _redact(text):
+    """把异常文本里可能含凭据的片段替换成 ***，其余保留（可读性）。"""
+    if not text:
+        return ""
+    text = re.sub(r"(?i)(://)[^/@\s]+@", r"\1***@", text)          # scheme://user:pass@host
+    text = _SENSITIVE_PAIR.sub(lambda m: m.group(1) + "***", text)    # token=xxx（含 ?/& 前缀）
+    text = re.sub(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]+", r"\1***", text)
+    text = re.sub(r"(?i)(Basic\s+)[A-Za-z0-9+/=]+", r"\1***", text)
+    return text
+
+
 def proxy(u, allow_redirects=False, hop=0):
     rid = g.rid
     started_at = g.started_at
@@ -650,7 +677,7 @@ def proxy(u, allow_redirects=False, hop=0):
         return response
     except Exception as e:
         waited_ms = int((time.perf_counter() - phase_started) * 1000)
-        # 按已完成的阶段判断卡在哪一步；标量只看异常类型会把
+        # 按已完成的阶段判断卡在哪一步；只看异常类型会把
         # “等响应头被 reset”误记成“连不上”。
         if isinstance(e, ConnectionError):
             stage = _error_stage(e)
@@ -667,8 +694,15 @@ def proxy(u, allow_redirects=False, hop=0):
         # 关不掉已 checkout 的连接，需要显式关闭响应。
         _close_quietly(r)
         _close_quietly(session)
-        headers['content-type'] = 'text/html; charset=UTF-8'
-        return Response('server error ' + str(e), status=500, headers=headers)
+        # body 保留可读信息（异常类型 + 脱敏后的文本），便于调用方判断失败原因；
+        # 凭据由 _redact 擦除（S2-09）。用 text/plain 而不是 text/html：
+        # 这段文本会含客户端带进来的 path/query，按 HTML 返回等于把用户输入当标记渲染。
+        detail = _redact(str(e))
+        sys.stderr.write('[gh-proxy] upstream failure: %s host=%s path=%s\n'
+                         % (type(e).__name__, request.host, request.path))
+        body = 'server error: %s: %s' % (type(e).__name__, detail) if detail else \
+            'server error: %s' % type(e).__name__
+        return Response(body, status=500, content_type='text/plain; charset=UTF-8')
 
 app.debug = True
 if __name__ == '__main__':
