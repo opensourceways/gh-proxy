@@ -31,7 +31,8 @@ PROD_SOMAXCONN = 128         # 生产 Pod 实测 2026-12-14
 PROD_WORKERS = 16            # 生产常态 worker 数（UWSGI_CHEAPER_INITIAL=16，实测 17 进程）
 
 
-def deployment_config(somaxconn=None, workers=None, read_timeout=None):
+def deployment_config(somaxconn=None, workers=None, read_timeout=None,
+                      listen=None, connections=None):
     sys.path.insert(0, str(REPO / "scripts"))
     import container_check
 
@@ -44,7 +45,9 @@ def deployment_config(somaxconn=None, workers=None, read_timeout=None):
     return {
         "workers": int(workers if workers is not None
                        else container_check.PROD_ENV["UWSGI_PROCESSES"]),
-        "listen": int(container_check.PROD_ENV["UWSGI_LISTEN"]),
+        "listen": int(listen if listen is not None
+                      else container_check.PROD_ENV["UWSGI_LISTEN"]),
+        "connections": int(connections if connections is not None else 8192),
         "requests": container_check.BURST,
         "delay": container_check.ORIGIN_DELAY,
         "consume_window": container_check.CONSUME_WINDOW,
@@ -60,6 +63,45 @@ def capacity(cfg, delay):
     return (min(cfg["listen"], cfg["somaxconn"]),
             batches * delay,
             batches * delay)
+
+
+def problems_of(cfg):
+    """给出该配置的所有不成立理由；空列表表示三条都成立。"""
+    batches = -(-cfg["requests"] // cfg["workers"])
+    effective_backlog, wait, drain, _ = _describe(cfg)
+    out = []
+    if effective_backlog < cfg["requests"]:
+        out.append(f"backlog {effective_backlog} < 请求数 {cfg['requests']}")
+    if cfg["read_timeout"] < wait:
+        out.append(f"read_timeout {cfg['read_timeout']}s < 排队 {wait}s")
+    if drain > cfg["consume_window"]:
+        out.append(f"排空 {drain}s > 窗口 {cfg['consume_window']}s")
+    if cfg.get("connections", 0) < 2 * cfg["requests"]:
+        out.append(f"连接数 {cfg.get('connections')} < 2×{cfg['requests']}")
+    if batches * cfg["delay"] > cfg["consume_window"]:
+        out.append(f"上游 {cfg['delay']}s 时 {batches}×{cfg['delay']}={batches * cfg['delay']}s 超过窗口")
+    return out
+
+
+def run_profile(cfg):
+    """判定单个配置（CLI 用）：算术 + Z3 上界，全部打印。"""
+    from . import proof
+    from .spec import Result
+
+    result = Result(["S3-01", "S3-02", "S3-03"])
+    batches = -(-cfg["requests"] // cfg["workers"])
+    print(f"  配置：W={cfg['workers']} read_timeout={cfg['read_timeout']}s "
+          f"somaxconn={cfg['somaxconn']} listen={cfg['listen']} 连接数={cfg['connections']} "
+          f"| N={cfg['requests']} 批数={batches} 上游={cfg['delay']}s")
+    proof.run(result, cfg, report_measured=False)
+    problems = problems_of(cfg)
+    if problems:
+        print("  S3 判定：**不成立**：" + "；".join(problems))
+        for name in ("S3-01", "S3-02", "S3-03"):
+            result.violate(name, "；".join(problems))
+    else:
+        print("  S3 判定：成立")
+    return result
 
 
 def _describe(cfg):

@@ -39,7 +39,13 @@ from formal.spec import Result  # noqa: E402
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.parse_args()
+    parser.add_argument("--workers", type=int, help="单独判定一组配置：worker 数")
+    parser.add_argument("--read-timeout", type=int, help="uwsgi_read_timeout（秒）")
+    parser.add_argument("--somaxconn", type=int, help="net.core.somaxconn")
+    parser.add_argument("--listen", type=int, help="uwsgi listen backlog")
+    parser.add_argument("--connections", type=int, help="nginx 可用连接总数")
+    parser.add_argument("--upstream", type=int, help="上游单请求耗时（秒），默认取 fixture 的 8")
+    args = parser.parse_args()
 
     try:
         modeled, recorded = spec.read_spec()
@@ -53,6 +59,16 @@ def main() -> int:
               f"规约记 {recorded[:12]}，当前 {current[:12]}）")
         print("模型没跟上代码：复审这 5 条性质后更新 doc/specs.md 的 blob 行。")
         return 2
+
+    if args.workers:
+        cfg = capacity.deployment_config(
+            somaxconn=args.somaxconn, workers=args.workers,
+            read_timeout=args.read_timeout, listen=args.listen,
+            connections=args.connections)
+        if args.upstream:
+            cfg["delay"] = args.upstream
+        judged = capacity.run_profile(cfg)
+        return 1 if any(judged.counts.values()) else 0
 
     result = spec.Result(spec.PROPERTIES)
     started = time.monotonic()

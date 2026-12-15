@@ -90,11 +90,19 @@
 |---|---|---|---|---|
 | 容器判定用：W=32、`read_timeout` 600s、somaxconn 4096 | 63 | `63×T ≤ 600 ⟺ T ≤ 9` | `c ≤ 0.524`（实测 0.306） | 成立 |
 | 生产实测：W=16、`read_timeout` 60s、somaxconn 128 | 125 | `125×T ≤ 60 ⟺ T ≤ 0` | `c ≤ 0.480` | **不成立**：连 T=0 都排不完 |
-| 只把 W 换成 16，其余取容器值 | 125 | `125×T ≤ 600 ⟺ T ≤ 4` | `c ≤ 0.800` | **不成立**：达不到验收用的 S=8s |
+| 只把 W 换成 16，其余取容器值（`read_timeout` 600s、`somaxconn` 4096、连接数 8192） | 125 | `125×T ≤ 600 ⟺ T ≤ 4` | `c ≤ 0.800` | **不成立**：上游 8 秒时 `125×8 = 1000s` 超过 600s 窗口；上游 4 秒才成立 |
 
 也就是：验收用的「2000 并发、上游 8 秒、600 秒内排完」只在 **32 个 worker** 下成立；
 生产常态 16 个 worker 时，上界只有 4 秒。这还没算 nginx 的 `worker_connections 1024`
 （2000 个客户端在 nginx 层就放不下）与 `somaxconn 128`（backlog 被截断）。
+
+单组配置可以用 CLI 直接判：
+
+```bash
+python scripts/formal_check.py --workers 16 --read-timeout 600 \
+    --somaxconn 4096 --listen 2048 --connections 8192 --upstream 8
+# → S3 判定：不成立（上游 8s 时 125×8=1000s > 600s）；把 --upstream 换成 4 就成立
+```
 
 **缺什么**：模型没算 nginx 的 `worker_connections` / `worker_rlimit_nofile`；
 生产 Pod 实测（2026-12-15）`worker_processes 1`、`worker_connections 1024`、`somaxconn 128`——
