@@ -160,6 +160,25 @@ def handler(u):
         return proxy(u)
 
 
+
+# 回源失败时，异常文本里会带 URL 与请求头片段。这一段把可能含凭据的部分换掉：
+# userinfo、query 里的 token/sig/key/password、Bearer / Basic 的值。
+# 注意：脱敏是**事后擦除**，规则漏一种就漏一种；S2-09 的界限要跟着扩。
+_SENSITIVE_PAIR = re.compile(
+    r"(?i)([A-Za-z0-9_.~-]*(?:token|auth|secret|sig|key|password|credential)[A-Za-z0-9_.~-]*=)([^&\s'\"]*)")
+
+
+def _redact(text):
+    """把异常文本里可能含凭据的片段替换成 ***，其余保留（可读性）。"""
+    if not text:
+        return ""
+    text = re.sub(r"(?i)(://)[^/@\s]+@", r"\1***@", text)          # scheme://user:pass@host
+    text = _SENSITIVE_PAIR.sub(lambda m: m.group(1) + "***", text)    # token=xxx（含 ?/& 前缀）
+    text = re.sub(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]+", r"\1***", text)
+    text = re.sub(r"(?i)(Basic\s+)[A-Za-z0-9+/=]+", r"\1***", text)
+    return text
+
+
 def proxy(u, allow_redirects=False):
     headers = {}
     r_headers = dict(request.headers)
@@ -188,12 +207,15 @@ def proxy(u, allow_redirects=False):
 
         return Response(generate(), headers=headers, status=r.status_code)
     except Exception as e:
-        # 不把 str(e) 回给客户端：requests 的异常文本包含上游 URL 的 path 与 query，
-        # 客户端带来的凭据（token）会被回显进 500 body（S2-09 抓到）。
-        # 只把异常类型写进 stderr，供 uWSGI 日志定位。
-        sys.stderr.write('[gh-proxy] upstream failure: %s\n' % type(e).__name__)
-        headers['content-type'] = 'text/html; charset=UTF-8'
-        return Response('server error', status=500, headers=headers)
+        # body 保留可读信息（异常类型 + 脱敏后的文本），便于调用方判断失败原因；
+        # 凭据由 _redact 擦除（S2-09）。用 text/plain 而不是 text/html：
+        # 这段文本会含客户端带进来的 path/query，按 HTML 返回等于把用户输入当标记渲染。
+        detail = _redact(str(e))
+        sys.stderr.write('[gh-proxy] upstream failure: %s host=%s path=%s\n'
+                         % (type(e).__name__, request.host, request.path))
+        body = 'server error: %s: %s' % (type(e).__name__, detail) if detail else \
+            'server error: %s' % type(e).__name__
+        return Response(body, status=500, content_type='text/plain; charset=UTF-8')
 
 app.debug = True
 if __name__ == '__main__':

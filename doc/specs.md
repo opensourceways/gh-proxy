@@ -174,7 +174,7 @@ S1 与 S2-09 是**直接打在真实 `app/main.py` 上的有界穷举**（`forma
 
 - 模型：`formal/passthrough.py`
 - 被建模文件：`app/main.py`
-- blob：`981a40fe6823f2791f4b9c5bad24dc29b5c2cde9`
+- blob：`b8f215e487f2bceef96158725a4dda62d776680c`
 - 界限：上游状态码 ∈ {200, 206, 301, 302, 401, 403, 404, 500, 502}（9 种）
   × 上游头子集 ⊆ {`Content-Type`, `Set-Cookie`, `X-From`, `ETag`, `Cache-Control`,
   `WWW-Authenticate`, `Content-Encoding`}（2⁷ = 128 种）× 上游 body 长度 ∈ {0, 1, 8, 4096, 65536}（5 种）
@@ -312,7 +312,9 @@ S1 与 S2-09 是**直接打在真实 `app/main.py` 上的有界穷举**（`forma
 对界限内每个组合：
 
 1. 状态码 ∈ {500, 502}——代理自己产生的失败码，不是 2xx，也不是任何上游状态码；
-2. 客户端带来的凭据（token 值、Basic 的 base64 串）不出现在响应 body、任何响应头、stderr 里。
+2. 客户端带来的凭据（token 值、Basic 的 base64 串、userinfo）不出现在响应 body、任何响应头、stderr 里。
+   body 保留可读信息（异常类型 + 脱敏后的文本），但脱敏是事后擦除——规则漏一种就漏一种，
+   `tests/test_proxy.py::test_error_detail_redacts_every_credential_shape` 逐形态钉住已知形状。
 
 ---
 

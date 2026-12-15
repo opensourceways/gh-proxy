@@ -156,10 +156,11 @@ def test_upstream_error_becomes_500_with_message(client, gh, monkeypatch):
     resp = client.get("/github.com/octocat/Hello-World/archive/master.zip")
 
     assert resp.status_code == 500
-    assert resp.data == b"server error"
-    # 异常文本含上游 URL 的 path/query，回显会把客户端凭据写进响应体（S2-09）
-    assert b"token=abc123" not in resp.data
-    assert b"upstream down" not in resp.data
+    # body 保留可读信息（异常类型 + 脱敏文本），但凭据必须被擦除（S2-09）
+    assert resp.data.startswith(b"server error")
+    assert b"RuntimeError" in resp.data
+    assert b"abc123" not in resp.data
+    assert resp.headers.get("Content-Type", "").startswith("text/plain")
 
 
 # 性质：S1-15 流按分块大小切片
@@ -178,3 +179,47 @@ def test_iter_content_rejects_consumed_stream():
 
     with pytest.raises(StreamConsumedError):
         ghproxy.iter_content(response)
+
+
+# 性质：S2-09 上游不可达时返回代理失败码，且不回显客户端凭据
+def test_error_detail_redacts_every_credential_shape():
+    """脱敏是事后擦除，这里把已知形态逐条钉住；漏一种就说明界限要扩。"""
+    cases = [
+        ("https://user:ghp_secret@github.com/x",
+         "://***@github.com/x", ("ghp_secret", "user:")),
+        ("url: /x?token=abc123&ref=main",
+         "token=***&ref=main", ("abc123",)),
+        ("url: /x?access_token=abc123",
+         "access_token=***", ("abc123",)),
+        ("url: /x?X-Amz-Signature=deadbeef&X-Amz-Credential=k",
+         "Signature=***", ("deadbeef",)),
+        ("Authorization: Bearer abc123",
+         "Bearer ***", ("abc123",)),
+        ("Authorization: Basic dXNlcjphYmMxMjM=",
+         "Basic ***", ("dXNlcjphYmMxMjM=",)),
+    ]
+    for text, expected, secrets in cases:
+        redacted = ghproxy._redact(text)
+        assert expected in redacted, (text, redacted)
+        for secret in secrets:
+            assert secret not in redacted, (text, redacted, secret)
+
+
+# 性质：S2-09 上游不可达时返回代理失败码，且不回显客户端凭据
+def test_error_body_is_plain_text_and_mentions_host_path_in_stderr(client, gh, monkeypatch, capsys):
+    """body 是 text/plain（不反射 HTML）；stderr 带 host/path 但不带 query。"""
+    import requests as _requests
+
+    def boom(**kwargs):
+        raise _requests.exceptions.ConnectionError("cannot reach https://github.com/x?token=abc123")
+
+    monkeypatch.setattr(ghproxy.requests, "request", boom)
+    resp = client.get("/github.com/octocat/Hello-World/archive/master.zip?token=abc123")
+    err = capsys.readouterr().err
+
+    assert resp.status_code == 500
+    assert resp.headers.get("Content-Type", "").startswith("text/plain")
+    assert b"<script" not in resp.data
+    assert b"abc123" not in resp.data
+    assert "host=" in err and "path=" in err
+    assert "abc123" not in err
