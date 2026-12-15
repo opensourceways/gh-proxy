@@ -84,8 +84,10 @@
 | S3-02 | 排队期间不 504：`uwsgi_read_timeout ≥ ceil(N/W) × T` | 容量模型 + 容器验收；余量由 Z3 证明 |
 | S3-03 | 全部消化：`批数 × (T + c) ≤ D`，c 为每请求开销 | 容量模型 + 容器验收；**Z3 对 ∀T、∀c 证明** |
 
-**缺什么**：模型没算 nginx 自己的 `worker_connections` / `worker_rlimit_nofile`；
-生产要成立得先把 `somaxconn` 抬到 ≥ 2048。活性（worker 会不会被永久占住）不在本族，见 S5。
+**缺什么**：模型没算 nginx 自己的 `worker_connections` / `worker_rlimit_nofile`。
+生产 Pod 实测（2026-12-15）`worker_processes 1`、`worker_connections 1024`、
+`somaxconn 128`——**2000 并发在生产有三处放不下**（nginx 连接数、listen backlog、worker 数），
+要成立这三处都得抬。活性（worker 会不会被永久占住）不在本族，见 S5。
 
 ## S4 持续 10 QPS
 
@@ -114,6 +116,14 @@ worker 不释放）。
 
 第二条的 S5-02 必须成立是重点：如果它也报违反，说明模型又把 504 那层漏了；
 如果 S5-01 没被违反，说明模型没在检查释放。两种情况脚本都判红。
+
+**生产已核实（2026-12-15，`gh-proxy` ns 两个副本）**：
+
+- `/etc/uwsgi/uwsgi.ini` 没有 `threads`，环境变量也没有 `UWSGI_THREADS`；
+  实际进程 17 个 = 1 master + 16 worker（`UWSGI_CHEAPER_INITIAL=16`，上限 `UWSGI_PROCESSES=32`）
+  → **一个 worker 一次只处理一个请求**，模型的核心假设成立；
+- 全仓 `grep read_timeout /etc/nginx/` 无命中 → nginx 用默认 **60s**，与模型的 `ClientTimeout` 一致；
+- `worker_processes 1`、`worker_connections 1024`（见 S3）。
 
 `S5-01` 的写法有过一次教训：最初写成 `<>(inFlight = {})`，初始状态 `inFlight` 就是空的，
 第一步就成立，永远绿——空真。改成「凡占用过 → 最终不再占用」之后才真的会红。
@@ -286,6 +296,9 @@ S1 与 S2-09 是**直接打在真实 `app/main.py` 上的有界穷举**（`forma
 spec 变成**配置上的可判定断言**，并枚举上游耗时给出容量边界——毫秒级，不需要 9 分钟的容器跑。
 
 - 模型：`formal/capacity.py`（排队算术，不是仿真）
+- **W 的口径**：模型取 `UWSGI_PROCESSES=32`，这是**上限**；生产常态只有 16 个 worker
+  （`UWSGI_CHEAPER_INITIAL=16`，2026-12-15 实测 17 个 uwsgi 进程 = 1 master + 16 worker）。
+  也就是说模型对「并发处理能力」偏乐观一倍；突发时 uWSGI 会 spawn 到 32，但启动过程不在模型里。
 - 参数来源（不写死）：`scripts/container_check.py` 的 `PROD_ENV` / `BURST` / `ORIGIN_DELAY` /
   `CONSUME_WINDOW`，`tests/integration/nginx.prod.conf` 的 `uwsgi_read_timeout`
 - `somaxconn` 钉成两个 profile，**不读宿主机 `/proc`**（CI 结论不能因为 runner 镜像换默认

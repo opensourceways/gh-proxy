@@ -32,6 +32,8 @@ def deployment_config(somaxconn=None):
     import container_check
 
     conf = (REPO / "tests" / "integration" / "nginx.prod.conf").read_text(encoding="utf-8")
+    # 注意：PROD_ENV 的 UWSGI_PROCESSES 是上限；生产常态只有 16 个 worker（CHEAPER_INITIAL=16），
+    # 模型按上限算，对并发处理能力偏乐观一倍。
     read_timeout = re.search(r"uwsgi_read_timeout\s+(\d+)s", conf)
     if somaxconn is None:
         somaxconn = os.environ.get("SOMAXCONN", CONTAINER_SOMAXCONN)
