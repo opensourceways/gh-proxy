@@ -36,7 +36,7 @@ jobs:
         run: python scripts/mutation_check.py
 
   formal:
-    name: 形式化检查（8 条性质的模型）
+    name: 形式化检查（容量三条的 Z3 证明）
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
