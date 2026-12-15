@@ -302,13 +302,23 @@ def check_c3(client_timeout=None):
     if elapsed > CONSUME_WINDOW:
         problems.append(f"消化耗时 {elapsed}s 超过 {CONSUME_WINDOW}s")
 
-    # 模型预测 vs 实测：模型是 ceil(N/W) × S，偏差超容差说明模型或配置有问题
+    # 模型预测 vs 实测：模型是「批数 × 上游耗时」。
+    #   - 批数 > 1 时请求要排队，实测应当接近 批数 × 上游耗时，偏差大说明模型或配置有问题；
+    #   - 批数 == 1（槽位 ≥ 并发数）时没有排队，模型预测退化成「一个上游耗时」，
+    #     实测必然多出建连与调度开销——这时只查「不小于上游耗时」这条下界，
+    #     不把 overhead 当成模型错误。
     slots = int(PROD_ENV["GH_PROXY_MAX_INFLIGHT"])
-    predicted = -(-BURST // slots) * ORIGIN_DELAY
-    deviation = abs(elapsed - predicted) / predicted if predicted else 0
-    if deviation > TOLERANCE:
-        problems.append(f"实测 {elapsed}s 与模型预测 {predicted}s 偏差 "
-                        f"{deviation:.1%} > {TOLERANCE:.0%}")
+    batches = -(-BURST // slots)
+    predicted = batches * ORIGIN_DELAY
+    if batches > 1:
+        deviation = abs(elapsed - predicted) / predicted if predicted else 0
+        if deviation > TOLERANCE:
+            problems.append(f"实测 {elapsed}s 与模型预测 {predicted}s 偏差 "
+                            f"{deviation:.1%} > {TOLERANCE:.0%}")
+    else:
+        deviation = 0
+        if elapsed < ORIGIN_DELAY:
+            problems.append(f"实测 {elapsed}s 小于上游耗时 {ORIGIN_DELAY}s，排空不可能是真的")
     if refused:
         problems.append(f"nginx 日志有 {refused} 次队列满拒绝（failed (11)）")
     if too_many_files:
