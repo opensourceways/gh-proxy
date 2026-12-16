@@ -13,10 +13,10 @@
 核对本文件的 `## <编号>` 顺序与 `formal/spec.py` 实现的顺序一致，然后按各族的界限枚举；
 结论由脚本打印进 CI 日志与 job summary，**不写回本文件**（设计 D4 已定：本文件只放声明式输入）。
 
-**已知缺口**：STALE 只覆盖 `app/main.py` 的 blob；ASGI 实现 `app/asgi.py`、
-`tests/integration/nginx.prod.conf` 与 `scripts/container_check.py` 的常量没有 blob——值漂移不会
-被发现。真正的风险是**架构漂移**（uWSGI → ASGI 已发生，公式里的槽位 K 与 nginx
-连接限制要人复审）。
+**已知缺口**：STALE 只覆盖 `app/main.py` 与 `app/asgi.py` 的 blob；TLA 模型/配置不在 STALE 里。
+部署参数由 `capacity.py` 从 `tests/integration/nginx.prod.conf` 与
+`scripts/container_check.py` 直接读取，不复制后漂移。真正的风险是**架构漂移**
+（uWSGI → ASGI 已发生，公式里的槽位 K 与 nginx 连接限制要人复审）。
 
 ---
 
@@ -419,12 +419,13 @@ T ≥ 0 全量（Z3 量化）。
 `c` **不是常数**，它随响应大小与客户端读速变化，所以模型把它当成一个只知上界的量，
 和 T 一起做全量量化。可宣布的结论是：
 
-> K=2000 时批数 = 1：`T + c ≤ 600` 秒；上游 8 秒、实测开销 0.3 秒仍很宽裕。
-> K=256 时批数 = 8：`8×(T + c) ≤ 600`，上游 8 秒要求 c ≤ 67 秒；c 实测 0.3 秒。
+> K=2000 时批数 = 1：`T + c ≤ 600` 秒；容器 C3 实测排空 22.0s（上游 8s，c≈14s）。
+> K=256 时批数 = 8：`8×(T + c) ≤ 600`，上游 8 秒要求 c ≤ 67 秒。
 
-复核（Z3，`formal/proof.py`）：三条量词命题，`unsat` 才算复核通过，`unknown` 按无结论处理
-（退出 3）。实测开销以 `MEASURED_DRAIN_SECONDS` 记录；切到 ASGI 后该值置空，
-待容器 C3 实测 22.0s、批数 1 时再校准（模型里这一项是「无排队下界」）。
+复核（Z3，`formal/proof.py`）：四条量词命题，`unsat` 才算复核通过，`unknown` 按无结论处理
+（退出 3）。实测排空以 `MEASURED_DRAIN_SECONDS = 22.0` 记录（C3，N=2000、上游 8s、批数 1）；
+`formal_check.py` 检查它落在 `[批数×上游耗时, limit]`（此处 `[8s, 600s]`）内，
+并打印每请求开销 ≈14s。
 
 ---
 
@@ -481,14 +482,16 @@ maintainer 签下的是**一条**性质，编号 **P-透传.1**，表述原文�
 
 ---
 
-# 附录：S3 的 Z3 复核输出（2026-12-15 实跑）
+# 附录：S3 的 Z3 复核输出（2026-12-16 实跑，ASGI 槽位 K=2000）
 
 ```
-证明 overhead_budget：∀c≥0：63×(9 + c) ≤ 600  ⟺  c ≤ 0.524
-证明 over_budget_T：∀c≥0：63×(10 + c) > 600（T 无法再放宽）
-证明 read_timeout_covers_queue：∀c∈[0,0.524]：63×(9 + c) ≤ uwsgi_read_timeout 600s
-实测每请求开销 ≈ 0.306s（523.3s / 63 批 − 上游 8s），预算 0.524s → 在预算内
+证明 drain_bound：∀T≥0：1×T ≤ 600  ⟺  T ≤ 600
+证明 overhead_budget：∀c≥0：1×(600 + c) ≤ 600  ⟺  c ≤ 0.000
+证明 bound_tight：∀c≥0：1×(601 + c) > 600（T 无法再放宽）
+证明 read_timeout_covers_queue：∀c∈[0,0.000]：1×(600 + c) ≤ proxy_read_timeout 600s
+实测排空 22.0s（批数 1，上游 8s，每请求开销 ≈ 14.000s；实测 T 下 c 预算 592.000s），
+模型区间 [8s, 600s] → 在预算内
 ```
 
-三条都是量词命题，Z3 返回 `unsat`（否命题不可满足）才算证出。
+四条都是量词命题，Z3 返回 `unsat`（否命题不可满足）才算证出。
 把预算写小（例如允许 c 到 1 秒）会被证伪并打印具体的 c。

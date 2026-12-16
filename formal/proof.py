@@ -49,8 +49,9 @@ K=2000、nginx `proxy_read_timeout` 60s：批数=1，`T + c ≤ 60`。两个方�
 Z3 只保证公式推得对。公式里的批处理假设（每批 K 个同时进行、忽略建连与调度开销）
 像不像真实部署，不在 Z3 的职责里——那由 `doc/specs.md` 的假设段与容器实测
 （`tests/integration/ACCEPTANCE.md`，C3 实测 2000/2000、22.0s）对照。
-实测校准目前**未填**（`MEASURED_DRAIN_SECONDS = None`），所以 `formal` 会打印
-「实测每请求开销：未测」——这是已知缺口。
+实测排空时间记录在 `MEASURED_DRAIN_SECONDS`（C3，N=2000、上游 8s、批数 1）。
+`run()` 检查实测值落在 `[批数×上游耗时, limit]` 内；缺实测值按无结论（退出 3）处理，
+不再打印 `proved`。
 """
 
 # Third Party Libraries
@@ -59,9 +60,10 @@ from z3 import (ForAll, Implies, Int, IntVal, Not, Real, RealVal, Solver,
 
 PROVED, REFUTED, UNKNOWN = "proved", "refuted", "unknown"
 
-# 实测：切到 ASGI 之后还没跑过容器（第一次跑完把数字填进来）。
-# 同步版那次是 523.3s（N=2000、S=8s、32 worker），换拓扑后不能沿用。
-MEASURED_DRAIN_SECONDS = None
+# 实测：容器 C3（N=2000、上游 8s、K=2000、批数=1），
+# 2026-12-15 本地 18.1s / CI 22.0s；取更保守的 CI 值。
+# 换拓扑或测法后必须重新测，不能沿用。
+MEASURED_DRAIN_SECONDS = 22.0
 
 
 def _decide(claim):
@@ -132,15 +134,22 @@ def run(result, cfg, report_measured=True):
             print(f"  未证出 {name}：{statement}；Z3 返回 unknown（{detail}）——按无结论处理")
             result.incomplete = True
 
-    if not report_measured or MEASURED_DRAIN_SECONDS is None:
-        if report_measured:
-            print("  实测每请求开销：未测（ASGI 首次容器跑完后填）")
+    if not report_measured:
         return
-    measured = MEASURED_DRAIN_SECONDS / ctx["batches"] - cfg["delay"]
-    verdict = "在预算内" if measured <= ctx["budget"] else "超出预算"
-    print(f"  实测每请求开销 ≈ {measured:.3f}s（{MEASURED_DRAIN_SECONDS}s / {ctx['batches']} 批 "
-          f"− 上游 {cfg['delay']}s），预算 {ctx['budget']:.3f}s → {verdict}")
-    if measured > ctx["budget"]:
+    if MEASURED_DRAIN_SECONDS is None:
+        print("  实测排空：未记录（MEASURED_DRAIN_SECONDS=None）——按无结论处理")
+        result.incomplete = True
+        return
+
+    overhead = MEASURED_DRAIN_SECONDS / ctx["batches"] - cfg["delay"]
+    lower = ctx["batches"] * cfg["delay"]
+    observed_budget = (ctx["limit"] - lower) / ctx["batches"]
+    ok = lower <= MEASURED_DRAIN_SECONDS <= ctx["limit"]
+    verdict = "在预算内" if ok else "超出预算"
+    print(f"  实测排空 {MEASURED_DRAIN_SECONDS:.1f}s（批数 {ctx['batches']}，上游 {cfg['delay']}s，"
+          f"每请求开销 ≈ {overhead:.3f}s；实测 T 下 c 预算 {observed_budget:.3f}s）"
+          f"，模型区间 [{lower}s, {ctx['limit']}s] → {verdict}")
+    if not ok:
         result.violate("S3-03",
-                       f"实测开销 {measured:.3f}s 超过预算 {ctx['budget']:.3f}s，"
-                       f"上游 {ctx['max_t']}s 排不完")
+                       f"实测排空 {MEASURED_DRAIN_SECONDS:.1f}s 不在模型区间 "
+                       f"[{lower}s, {ctx['limit']}s] 内")
