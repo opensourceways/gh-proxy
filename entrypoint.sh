@@ -10,16 +10,16 @@ if [ -f /app/nginx.conf ]; then
     cp /app/nginx.conf /etc/nginx/nginx.conf
 else
     content_server='server {\n'
-    content_server=$content_server"    listen ${USE_LISTEN_PORT};\n"
+    content_server=$content_server"    listen ${USE_LISTEN_PORT} backlog=2048;\n"
     content_server=$content_server'    location / {\n'
     content_server=$content_server'        try_files $uri @app;\n'
     content_server=$content_server'    }\n'
     content_server=$content_server'    location @app {\n'
-    content_server=$content_server'        include uwsgi_params;\n'
-    content_server=$content_server'        uwsgi_pass unix:///tmp/uwsgi.sock;\n'
-    content_server=$content_server'        uwsgi_buffer_size 256k;\n'
-    content_server=$content_server'        uwsgi_buffers 32 512k;\n'
-    content_server=$content_server'        uwsgi_busy_buffers_size 512k;\n'
+    content_server=$content_server'        proxy_pass http://127.0.0.1:8000;\n'
+    content_server=$content_server'        proxy_http_version 1.1;\n'
+    content_server=$content_server'        proxy_buffer_size 256k;\n'
+    content_server=$content_server'        proxy_buffers 32 512k;\n'
+    content_server=$content_server'        proxy_busy_buffers_size 512k;\n'
     content_server=$content_server'    }\n'
     content_server=$content_server'}\n'
     # Save generated server /etc/nginx/conf.d/nginx.conf

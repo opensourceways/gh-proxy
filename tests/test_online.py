@@ -2,9 +2,9 @@
 """在线层：自起 gh-proxy 本体 + **真实上游**（github.com），不打任何部署实例。
 
 默认不跑：需要外网。CI 用 `-m 'not integration and not online'` 排除；
-手动跑：`pytest tests/test_online.py -q`（或 `-m online`）。
+手动跑：`pytest tests/test_online.py tests/test_online_asgi.py -q`（或 `-m online`）。
 
-与入口层的区别只有一个：不替换 `requests.request`，让代理真的去访问 github.com。
+本文件是 Flask 兼容层的在线用例（对应用例见 test_online_asgi.py）。
 """
 
 # Third Party Libraries
@@ -47,4 +47,3 @@ def test_real_upstream_serves_known_raw_file(client):
 
     assert resp.status_code == 200
     assert resp.data
-

@@ -5,7 +5,7 @@ FROM ${BASE_IMAGE}
 
 LABEL maintainer="hunshcn <hunsh.cn@gmail.com>"
 
-RUN pip install flask requests
+RUN pip install flask requests starlette httpx uvicorn
 
 COPY ./app /app
 WORKDIR /app
@@ -20,13 +20,13 @@ ENV PYTHONPATH=/app
 RUN if [ ! -f /uwsgi-nginx-entrypoint.sh ]; then mv /entrypoint.sh /uwsgi-nginx-entrypoint.sh; fi
 # Copy the entrypoint that will generate Nginx additional configs
 COPY entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+COPY start.sh /start.sh
+RUN chmod +x /entrypoint.sh /start.sh
 
 ENTRYPOINT ["/entrypoint.sh"]
 
-# Run the start script provided by the parent image tiangolo/uwsgi-nginx.
-# It will check for an /app/prestart.sh script (e.g. for migrations)
-# And then will start Supervisor, which in turn will start Nginx and uWSGI
+# 回源已改成 ASGI（uvicorn）：不再用父镜像的 supervisord + uWSGI。
+# /start.sh 起 nginx，然后 exec uvicorn asgi:app。
 
 EXPOSE 80
 

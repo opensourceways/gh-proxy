@@ -61,7 +61,7 @@ def test_upstream_http_error_is_passed_through(client, gh, upstream, status, bod
 
 # 性质：S1-02 响应状态码等于上游状态码
 # 性质：S1-03 响应 body 字节等于上游 body 字节
-# 性质：S1-04 响应头包含上游全部头
+# 性质：S1-04 响应头不多不少：含上游全部头，且不多出上游没有的头
 def test_proxy_passes_through_body_status_and_headers(client, gh, upstream):
     calls, responses = upstream
     responses.append(
@@ -146,7 +146,7 @@ def test_external_location_is_followed_once(client, gh, upstream):
     ]
 
 
-# 性质：S2-09 上游不可达时返回代理失败码，且不回显客户端凭据
+# 性质：S2-09 上游不可达时返回代理失败码，且凭据不出现在响应体、响应头、stderr
 def test_upstream_error_becomes_500_with_message(client, gh, monkeypatch):
     def boom(**kwargs):
         raise RuntimeError("upstream down token=abc123")
@@ -163,7 +163,7 @@ def test_upstream_error_becomes_500_with_message(client, gh, monkeypatch):
     assert resp.headers.get("Content-Type", "").startswith("text/plain")
 
 
-# 性质：S1-15 流按分块大小切片
+# 性质：S1-15 流按分块大小切片（Flask 兼容层的 `iter_content`；ASGI 由 S1-22 覆盖流式转发）
 def test_iter_content_slices_consumed_body():
     response = FakeUpstreamResponse(body=b"abcdef")
 
@@ -172,7 +172,7 @@ def test_iter_content_slices_consumed_body():
     assert chunks == [b"abc", b"def"]
 
 
-# 性质：S1-16 已消费的流再读抛错，不静默返回空
+# 性质：S1-16 已消费的流再读抛错，不静默返回空（Flask 兼容层 `iter_content`）
 def test_iter_content_rejects_consumed_stream():
     response = FakeUpstreamResponse()
     response._content = True
@@ -181,7 +181,7 @@ def test_iter_content_rejects_consumed_stream():
         ghproxy.iter_content(response)
 
 
-# 性质：S2-09 上游不可达时返回代理失败码，且不回显客户端凭据
+# 性质：S2-09 上游不可达时返回代理失败码，且凭据不出现在响应体、响应头、stderr
 def test_error_detail_redacts_every_credential_shape():
     """脱敏是事后擦除，这里把已知形态逐条钉住；漏一种就说明界限要扩。"""
     cases = [
@@ -205,7 +205,7 @@ def test_error_detail_redacts_every_credential_shape():
             assert secret not in redacted, (text, redacted, secret)
 
 
-# 性质：S2-09 上游不可达时返回代理失败码，且不回显客户端凭据
+# 性质：S2-09 上游不可达时返回代理失败码，且凭据不出现在响应体、响应头、stderr
 def test_error_body_is_plain_text_and_mentions_host_path_in_stderr(client, gh, monkeypatch, capsys):
     """body 是 text/plain（不反射 HTML）；stderr 带 host/path 但不带 query。"""
     import requests as _requests

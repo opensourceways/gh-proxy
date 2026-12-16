@@ -156,7 +156,7 @@ def test_response_body_bytes_equal_upstream(violations):
         f"{len(violations['S1-03'])} 个组合违反；首个：{violations['S1-03'][0]}")
 
 
-# 性质：S1-04 响应头包含上游全部头
+# 性质：S1-04 响应头不多不少：含上游全部头，且不多出上游没有的头
 def test_response_headers_include_all_upstream_headers(violations):
     assert not violations["S1-04"], (
         f"{len(violations['S1-04'])} 个组合违反；首个：{violations['S1-04'][0]}")

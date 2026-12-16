@@ -4,8 +4,8 @@
 矩阵：2 种失败形态 × 3 条路径 × 2 种 query token × 3 种凭据形态 = 36 组合。
 异常用真实 `requests` 打本地不可达 / 静默端点取得，类型与文本都不造假。
 
-「往后的行为」——上游挂住时 worker 会不会被永久占住——不在这里测，
-那是 `formal/tla/GhProxyWorkers.tla` 的活性性质。
+「往后的行为」——上游挂住时槽位会不会被永久占住——不在这里测，
+那是 `formal/tla/GhProxyAsync.tla` 的活性性质。
 """
 
 # Standard Library
@@ -99,6 +99,6 @@ def violations():
     return run_matrix()
 
 
-# 性质：S2-09 上游不可达时返回代理失败码，且不回显客户端凭据
+# 性质：S2-09 上游不可达时返回代理失败码，且凭据不出现在响应体、响应头、stderr
 def test_unreachable_upstream_yields_proxy_error_without_credentials(violations):
     assert not violations, f"{len(violations)} 个组合违反；首个：{violations[0]}"

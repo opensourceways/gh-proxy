@@ -4,9 +4,10 @@
 --- 想证明什么 -------------------------------------------------------------
 
 一批请求的耗时 = 上游处理时间 T + 代理自身开销 c（建连、转发、nginx 一圈）。
-2000 个请求、W 个 worker，要分 `批数 = ceil(N/W)` 批。600 秒内做完意味着：
+2000 个并发请求、K 个槽位（GH_PROXY_MAX_INFLIGHT），要分 `批数 = ceil(N/K)` 批。
+在窗口内做完意味着：
 
-    批数 × (T + c) ≤ 600
+    批数 × (T + c) ≤ 窗口
 
 要回答两个问题：
 
@@ -16,21 +17,22 @@
 
 --- 结论的形式 -------------------------------------------------------------
 
-不能笼统说「上界 9.52 秒」，因为那是 c = 0 时的值。可宣布的是：
+上界不写死，由配置推出（`theorems(cfg)`）：
 
-    只要每请求开销 c ≤ 11/21 秒（≈0.524），上游耗时 9 秒仍能在 600 秒内排空；
-    而上游 10 秒时，无论 c 多小都排不完。
+    batches = ceil(N / K)
+    limit   = min(proxy_read_timeout, 排空窗口)
+    max_t   = limit // batches
+    budget  = (limit - batches × max_t) / batches
 
-两个方向都证：`overhead_budget` 给出 c 的预算，`over_budget_T` 给出 T 无法再放宽。
+当前容器判定配置 K=2000、窗口 600s、上游 8s：批数=1，`T + c ≤ 600`；生产默认
+K=2000、nginx `proxy_read_timeout` 60s：批数=1，`T + c ≤ 60`。两个方向都证：
+`overhead_budget` 给出 c 的预算，`bound_tight` 给出 T 无法再放宽。
 
 --- 这不是这套设计的卖点 -----------------------------------------------------
 
-容量上界本来就有闭式解：`批数 = ceil(N/W)`、`T 上界 = 窗口 // 批数`、开销预算一除就有。
-这里用 Z3 把这三条式子在 ∀T、∀c 上复核一遍，作用是「防止公式与配置脱节」，
-**命题本身是平凡的**——一个除法。别把这条当成形式化方法的价值点。
-
-真正需要形式化方法的是 `formal/tla/GhProxyWorkers.tla` 那条：无限多种交错顺序里找环，
-枚举和闭式解都给不出结论，只能靠 TLC。
+容量上界本来就有闭式解（一个除法）；这里用 Z3 把式子在 ∀T、∀c 上复核一遍，
+作用是「防止公式与配置脱节」，**命题本身是平凡的**。真正需要形式化方法的是
+`formal/tla/GhProxyAsync.tla`（并发交错 / 活性）与 `GhProxyStreaming.tla`（G5 内存/fd）。
 
 --- 怎么证明（反证法）------------------------------------------------------
 
@@ -44,9 +46,12 @@
 
 --- 不保证什么 -------------------------------------------------------------
 
-Z3 只保证公式推得对。公式里的批处理假设（每批 W 个同时进行、忽略 worker 扩容瞬态与响应
-传输时间）像不像真实部署，不在 Z3 的职责里——那由 `doc/specs.md` 的假设段与容器实测
-（`tests/integration/ACCEPTANCE.md`，实测 523.3s）对照。
+Z3 只保证公式推得对。公式里的批处理假设（每批 K 个同时进行、忽略建连与调度开销）
+像不像真实部署，不在 Z3 的职责里——那由 `doc/specs.md` 的假设段与容器实测
+（`tests/integration/ACCEPTANCE.md`，C3 实测 2000/2000、22.0s）对照。
+实测排空时间记录在 `MEASURED_DRAIN_SECONDS`（C3，N=2000、上游 8s、批数 1）。
+`run()` 检查实测值落在 `[批数×上游耗时, limit]` 内；缺实测值按无结论（退出 3）处理，
+不再打印 `proved`。
 """
 
 # Third Party Libraries
@@ -55,8 +60,10 @@ from z3 import (ForAll, Implies, Int, IntVal, Not, Real, RealVal, Solver,
 
 PROVED, REFUTED, UNKNOWN = "proved", "refuted", "unknown"
 
-# 实测：N=2000、S=8s 排空 523.3s（tests/integration/ACCEPTANCE.md）
-MEASURED_DRAIN_SECONDS = 523.3
+# 实测：容器 C3（N=2000、上游 8s、K=2000、批数=1），
+# 2026-12-15 本地 18.1s / CI 22.0s；取更保守的 CI 值。
+# 换拓扑或测法后必须重新测，不能沿用。
+MEASURED_DRAIN_SECONDS = 22.0
 
 
 def _decide(claim):
@@ -76,12 +83,12 @@ def theorems(cfg):
     """返回 ([(性质, 名字, 陈述, claim)], 上下文)。
 
     上界不硬编码：由配置推出
-        batches = ceil(N/W)
-        limit   = min(uwsgi_read_timeout, 排空窗口)
+        batches = ceil(N/K)
+        limit   = min(proxy_read_timeout, 排空窗口)
         max_t   = limit // batches          ← 上游最多能慢到几秒
         budget  = (limit - batches×max_t)/batches   ← 每请求开销还剩多少
     """
-    batches = -(-cfg["requests"] // cfg["workers"])  # ceil(N/W)
+    batches = -(-cfg["requests"] // cfg["slots"])  # ceil(N/K)
     limit = min(cfg["read_timeout"], cfg["consume_window"])
     max_t = limit // batches
     budget = (limit - batches * max_t) / batches
@@ -104,7 +111,7 @@ def theorems(cfg):
          ForAll([c], Implies(c >= 0,
                              RealVal(batches) * (RealVal(max_t + 1) + c) > RealVal(limit)))),
         ("S3-02", "read_timeout_covers_queue",
-         f"∀c∈[0,{budget:.3f}]：{batches}×({max_t} + c) ≤ uwsgi_read_timeout "
+         f"∀c∈[0,{budget:.3f}]：{batches}×({max_t} + c) ≤ proxy_read_timeout "
          f"{cfg['read_timeout']}s",
          ForAll([c], Implies((c >= 0) & (c <= budget_expr),
                              RealVal(batches) * (RealVal(max_t) + c)
@@ -129,11 +136,20 @@ def run(result, cfg, report_measured=True):
 
     if not report_measured:
         return
-    measured = MEASURED_DRAIN_SECONDS / ctx["batches"] - cfg["delay"]
-    verdict = "在预算内" if measured <= ctx["budget"] else "超出预算"
-    print(f"  实测每请求开销 ≈ {measured:.3f}s（{MEASURED_DRAIN_SECONDS}s / {ctx['batches']} 批 "
-          f"− 上游 {cfg['delay']}s），预算 {ctx['budget']:.3f}s → {verdict}")
-    if measured > ctx["budget"]:
+    if MEASURED_DRAIN_SECONDS is None:
+        print("  实测排空：未记录（MEASURED_DRAIN_SECONDS=None）——按无结论处理")
+        result.incomplete = True
+        return
+
+    overhead = MEASURED_DRAIN_SECONDS / ctx["batches"] - cfg["delay"]
+    lower = ctx["batches"] * cfg["delay"]
+    observed_budget = (ctx["limit"] - lower) / ctx["batches"]
+    ok = lower <= MEASURED_DRAIN_SECONDS <= ctx["limit"]
+    verdict = "在预算内" if ok else "超出预算"
+    print(f"  实测排空 {MEASURED_DRAIN_SECONDS:.1f}s（批数 {ctx['batches']}，上游 {cfg['delay']}s，"
+          f"每请求开销 ≈ {overhead:.3f}s；实测 T 下 c 预算 {observed_budget:.3f}s）"
+          f"，模型区间 [{lower}s, {ctx['limit']}s] → {verdict}")
+    if not ok:
         result.violate("S3-03",
-                       f"实测开销 {measured:.3f}s 超过预算 {ctx['budget']:.3f}s，"
-                       f"上游 {ctx['max_t']}s 排不完")
+                       f"实测排空 {MEASURED_DRAIN_SECONDS:.1f}s 不在模型区间 "
+                       f"[{lower}s, {ctx['limit']}s] 内")

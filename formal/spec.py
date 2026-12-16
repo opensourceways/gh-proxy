@@ -23,16 +23,17 @@ class SpecError(Exception):
 
 
 def read_spec():
-    """返回 (被建模文件, 规约记录的 blob)。"""
+    """返回 [(被建模文件, 规约记录的 blob), ...]。"""
     text = SPECS.read_text(encoding="utf-8")
-    modeled = re.search(r"^- 被建模文件：`([^`]+)`", text, re.MULTILINE)
-    blob = re.search(r"^- blob：`([0-9a-f]{40})`", text, re.MULTILINE)
+    modeled = re.findall(r"^- 被建模文件：`([^`]+)`", text, re.MULTILINE)
+    blobs = re.findall(r"^- blob：`([0-9a-f]{40})`", text, re.MULTILINE)
     declared = tuple(re.findall(r"^## (S\d-\d+)\s", text, re.MULTILINE))
-    if not modeled or not blob:
-        raise SpecError(f"{SPECS.relative_to(REPO)} 缺 被建模文件 或 blob 行")
+    if not modeled or len(modeled) != len(blobs):
+        raise SpecError(
+            f"{SPECS.relative_to(REPO)} 的被建模文件 {len(modeled)} 个、blob {len(blobs)} 个，对不上")
     if declared != PROPERTIES:
         raise SpecError(f"规约声明 {declared}，模型实现 {PROPERTIES}")
-    return modeled.group(1), blob.group(1)
+    return list(zip(modeled, blobs))
 
 
 def current_blob(path):

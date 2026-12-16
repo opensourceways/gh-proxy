@@ -2,13 +2,42 @@
 """改坏登记表：每条性质的哪一句、用哪条用例锁、把代码改坏成什么样它必须变红。
 
 一行 = 性质（用例上方 `# 性质：S1-01` 声明）+ 一条用例 + 一次改坏。改坏用 `find` → `replace`，
-`find` 必须在 `app/main.py` 里恰好出现一次，否则登记行静默失效。
+`find` 必须在被改坏的文件里恰好出现一次，否则登记行静默失效。
+
+`file` 省略时是 `app/main.py`（Flask 版）；ASGI 的行写 `app/asgi.py`。
 
 检查命令：`python scripts/mutation_check.py`。
 它要求：不改坏时用例全绿；改坏后用例变红；`find` 唯一。
 """
 
 ROWS = [
+    {
+        "property": "S5-01",
+        "file": "app/asgi.py",
+        "clause": "凡被占用的槽位，最终都会释放",
+        "find": "                        if rate < LOW_SPEED_LIMIT:",
+        "replace": "                        if False:",
+        "why_no_unit": "低速判定在流式生成器里，只有让上游持续慢速吐字节才能观察中断与槽位归还",
+        "must_fail": "tests/test_asgi.py::test_trickle_upstream_is_aborted_by_low_speed",
+    },
+    {
+        "property": "S5-01",
+        "file": "app/asgi.py",
+        "clause": "凡被占用的槽位，最终都会释放",
+        "find": "        finally:\n            await upstream.aclose()\n            _release()",
+        "replace": "        finally:\n            await upstream.aclose()",
+        "why_no_unit": "槽位归还在流式生成器的 finally 里，只有走完一次完整响应才能观察到计数没减",
+        "must_fail": "tests/test_asgi.py::test_slot_counter_returns_to_zero",
+    },
+    {
+        "property": "S5-03",
+        "file": "app/asgi.py",
+        "clause": "同时在途的代理请求数有上限，超限立即 503",
+        "find": "        return Response(\"too many in-flight requests\", status_code=503,",
+        "replace": "        return Response(\"too many in-flight requests\", status_code=200,",
+        "why_no_unit": "上限判定在 ASGI handler 入口，只有从 HTTP 边界进才能观察状态码",
+        "must_fail": "tests/test_asgi.py::test_over_cap_returns_503",
+    },
     {
         "property": "S1-01",
         "clause": "发给上游的请求不带客户端 `Host`",
@@ -59,7 +88,7 @@ ROWS = [
     },
     {
         "property": "S1-20",
-        "clause": "回源请求不补 `Accept: */*` 等 requests 默认头",
+        "clause": "回源请求不补客户端库的默认头",
         "find": "requests.sessions.default_headers = lambda: CaseInsensitiveDict()",
         "replace": "requests.sessions.default_headers = lambda: CaseInsensitiveDict({'Accept': '*/*'})",
         "why_no_unit": "默认头是在 requests 的 prepare 阶段合并的，只有走入口层并用真实 prepare_request 才能看到合并结果",
