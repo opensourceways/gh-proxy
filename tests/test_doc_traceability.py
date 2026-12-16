@@ -214,6 +214,7 @@ def test_ci_workflow_runs_the_harness():
         "pytest tests",
         "scripts/mutation_check.py",
         "tests/test_online.py",
+        "tests/test_online_asgi.py",
         "scripts/formal_check.py",
         "scripts/tla_check.py",
         "scripts/container_check.py",
