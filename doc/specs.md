@@ -160,7 +160,7 @@ G5 的内存/fd 另有一份抽象模型 `GhProxyStreaming.tla`（streaming.cfg 
 总时长上限默认关闭（`GH_PROXY_MAX_DURATION=0`，设计不建议单一总时长）；C5 量到 826MB 响应下
 RSS 40.1→40.7MB、fd 7→9；C6 涓流 60.1s 被中断、后续请求 200。
 
-**缺什么**：G5 的内存 / fd 不在 TLA 模型里（用容器 C5 实测）；部署侧
+**缺什么**：G5 的 TLA 模型是抽象的（chunk 单位、不建模真实字节数），真实 RSS / fd 由容器 C5 实测；部署侧
 （`ascend-ci-deployment` 的 nginx.conf 与 server-deployment）还没切到 `proxy_pass` / uvicorn。
 
 ---
