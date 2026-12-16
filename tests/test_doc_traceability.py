@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
+SPECS_DOC = REPO / "doc" / "specs.md"
 
 PROP_TAG_RE = re.compile(
     r"((?:^# 性质：(S\d-\d+)\s+(.+)\n)+)((?:@[^\n]*\n)*)def (test_\w+)\(",
@@ -42,6 +43,15 @@ def _defined_tests(path):
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")}
 
 
+def _spec_properties():
+    """{S1-01: [性质描述, 判据, ...]}，解析 doc/specs.md 里的性质表行。"""
+    text = SPECS_DOC.read_text(encoding="utf-8")
+    rows = {}
+    for match in re.finditer(r"^\|\s*(S\d-\d+)\s*\|(.+)$", text, re.MULTILINE):
+        rows[match.group(1)] = [cell.strip() for cell in match.group(2).split("|")]
+    return rows
+
+
 def _rows():
     import sys
     sys.path.insert(0, str(REPO / "tests"))
@@ -54,6 +64,32 @@ def _rows():
 def test_properties_are_parsed():
     tagged = _tagged_cases()
     assert len(tagged) >= 10, f"只解析到 {len(tagged)} 条性质，检查 `# 性质：S1-01 一句话` 格式"
+
+
+def test_property_tags_exist_in_spec():
+    """用例上标的性质编号必须在 doc/specs.md 的性质表里存在。"""
+    spec_props = _spec_properties()
+    ghosts = sorted(set(_tagged_cases()) - set(spec_props))
+    assert not ghosts, f"这些性质编号在 doc/specs.md 里不存在：{ghosts}"
+
+
+def test_every_spec_property_has_a_judgement():
+    """doc/specs.md 的每条性质必须有判据：用例标签 / 形式化模型 / 容器检查。"""
+    import sys
+    spec_props = _spec_properties()
+    assert len(spec_props) >= 10, f"只解析到 {len(spec_props)} 条性质行，检查 doc/specs.md 格式"
+    missing_judge = [pid for pid, cells in spec_props.items() if len(cells) < 2 or not cells[1]]
+    assert not missing_judge, f"这些性质在 spec 表里没写判据：{missing_judge}"
+
+    sys.path.insert(0, str(REPO))
+    from formal import spec as formal_spec
+    sys.path.insert(0, str(REPO / "scripts"))
+    import container_check
+
+    judged = set(_tagged_cases()) | set(formal_spec.PROPERTIES)
+    judged |= set(getattr(container_check, "CONTAINER_PROPERTIES", ()))
+    unjudged = sorted(set(spec_props) - judged)
+    assert not unjudged, f"这些性质在 spec 里列了，却没有用例/模型/容器检查：{unjudged}"
 
 
 def test_property_sentences_are_consistent():

@@ -88,7 +88,7 @@ ROWS = [
     },
     {
         "property": "S1-20",
-        "clause": "回源请求不补 `Accept: */*` 等 requests 默认头",
+        "clause": "回源请求不补客户端库的默认头",
         "find": "requests.sessions.default_headers = lambda: CaseInsensitiveDict()",
         "replace": "requests.sessions.default_headers = lambda: CaseInsensitiveDict({'Accept': '*/*'})",
         "why_no_unit": "默认头是在 requests 的 prepare 阶段合并的，只有走入口层并用真实 prepare_request 才能看到合并结果",

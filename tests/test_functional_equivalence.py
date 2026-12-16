@@ -48,7 +48,7 @@ def _capture_prepared_headers(monkeypatch):
     return captured
 
 
-# 性质：S1-20 回源请求不补 requests 默认头
+# 性质：S1-20 回源请求不补客户端库的默认头
 def test_requests_default_headers_are_not_injected_into_upstream(client, gh, monkeypatch):
     """代理不能给上游补 requests 的默认头。
 

@@ -56,6 +56,7 @@ TRICKLE_LENGTH = 1000000
 SUSTAINED_QPS = 200             # S4：持续 200 QPS
 SUSTAINED_SECONDS = 60          # S4：持续 60 秒（12000 个请求）
 FAST_DELAY = 0.3                # 假上游 fast 路由的延迟（≈生产 p50 0.325s）
+CONTAINER_PROPERTIES = ("S4-01",)  # 只有容器 C7 看护的性质
 NO_ERROR_WINDOW = 300
 CONSUME_WINDOW = 600
 CLIENT_TIMEOUT = 660  # 比 10 分钟窗口略长：超时即视为没消化完

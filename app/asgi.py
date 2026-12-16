@@ -107,14 +107,25 @@ def _release():
         _inflight.release()
 
 
+def _clear_default_headers(client):
+    """不补 httpx 的默认头（Accept / Accept-Encoding / Connection / User-Agent）。
+
+    与 Flask 版把 requests.sessions.default_headers 清空同一个目的（S1-20）；
+    httpx 的 `headers` setter 总会合并默认头，只能改内部字段。
+    """
+    client._headers = httpx.Headers()
+
+
 def _client():
     """每个事件循环复用一个 client：每请求新建等于每请求一次 TLS 握手。
 
     2000 并发时这会直接把排空时间翻倍（实测 15.6s vs 上游 8s）。
     """
     if TEST_TRANSPORT is not None:          # 用例注入的 transport 不能复用
-        return httpx.AsyncClient(transport=TEST_TRANSPORT, timeout=TIMEOUT,
-                                 follow_redirects=False)
+        client = httpx.AsyncClient(transport=TEST_TRANSPORT, timeout=TIMEOUT,
+                                   follow_redirects=False)
+        _clear_default_headers(client)
+        return client
     loop = asyncio.get_running_loop()
     client = _client_cache.get(loop)
     if client is None:
@@ -124,6 +135,7 @@ def _client():
             timeout=TIMEOUT, follow_redirects=False, verify=ca_bundle or True,
             limits=httpx.Limits(max_connections=MAX_INFLIGHT + 64,
                                 max_keepalive_connections=MAX_INFLIGHT + 64))
+        _clear_default_headers(client)
         _client_cache[loop] = client
     return client
 
