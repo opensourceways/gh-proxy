@@ -178,25 +178,25 @@ def _exc_chain(e):
 
 
 def _exc_errno(e):
-    """取最内层 errno/strerror：RST(104)、超时(110)、DNS(-2/-3) 靠它区分。
+    """取链上第一个带 errno 的 OSError 的 errno/strerror：RST(104)、超时(110)、DNS(-2/-3) 靠它区分。
 
-    最内层不是 OSError 时（如 urllib3 的 RemoteDisconnected）没有 errno，
-    但仍记下「类型名: 描述」，否则日志里只剩一个 ConnectionError，
-    无法区分「对端关闭」和其他失败。
+    链上没有带 errno 的 OSError 时（如 urllib3 的 RemoteDisconnected）改记最内层的
+    「类型名: 描述」，否则日志里只剩一个 ConnectionError，无法区分「对端关闭」和其他失败。
+    返回的文本已经过 _redact：它会写进访问日志，与 500 body 用同一套脱敏规则。
     """
     innermost = None
     for item in _exc_chain(e):
         innermost = item
         if isinstance(item, socket.gaierror):
-            return item.errno, item.strerror or str(item)
+            return item.errno, _redact(item.strerror or str(item))
         code = getattr(item, 'errno', None)
         if isinstance(code, int):
-            return code, getattr(item, 'strerror', None) or str(item)
+            return code, _redact(getattr(item, 'strerror', None) or str(item))
     if innermost is None:
         return None, None
     text = str(innermost)
     name = type(innermost).__name__
-    return None, '%s: %s' % (name, text) if text else name
+    return None, _redact('%s: %s' % (name, text) if text else name)
 
 
 def _error_stage(e):

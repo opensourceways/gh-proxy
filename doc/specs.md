@@ -174,7 +174,7 @@ S1 与 S2-09 是**直接打在真实 `app/main.py` 上的有界穷举**（`forma
 
 - 模型：`formal/passthrough.py`
 - 被建模文件：`app/main.py`
-- blob：`87abfb3fca0cb72067e6a617613accfda84e9128`
+- blob：`71b8edc6190406bad658101eb499e6bd70dc1587`
 - 界限：上游状态码 ∈ {200, 206, 301, 302, 401, 403, 404, 500, 502}（9 种）
   × 上游头子集 ⊆ {`Content-Type`, `Set-Cookie`, `X-From`, `ETag`, `Cache-Control`,
   `WWW-Authenticate`, `Content-Encoding`}（2⁷ = 128 种）× 上游 body 长度 ∈ {0, 1, 8, 4096, 65536}（5 种）
@@ -312,9 +312,87 @@ S1 与 S2-09 是**直接打在真实 `app/main.py` 上的有界穷举**（`forma
 对界限内每个组合：
 
 1. 状态码 ∈ {500, 502}——代理自己产生的失败码，不是 2xx，也不是任何上游状态码；
-2. 客户端带来的凭据（token 值、Basic 的 base64 串、userinfo）不出现在响应 body、任何响应头、stderr 里。
-   body 保留可读信息（异常类型 + 脱敏后的文本），但脱敏是事后擦除——规则漏一种就漏一种，
-   `tests/test_proxy.py::test_error_detail_redacts_every_credential_shape` 逐形态钉住已知形状。
+2. 客户端带来的凭据（token 值、Basic 的 base64 串、userinfo）不出现在响应 body、任何响应头、stderr、
+   stdout 访问日志里。body 保留可读信息（异常类型 + 脱敏后的文本），但脱敏是事后擦除——规则漏一种就漏一种，
+   `tests/test_proxy.py::test_error_detail_redacts_every_credential_shape` 逐形态钉住已知形状；
+   访问日志的 `error_detail` 走同一套 `_redact`（`tests/test_observability.py::test_error_detail_in_log_is_redacted`），
+   矩阵用例同时抓取 stdout 验证。
+
+---
+
+# 可观测性族（S6-01 … S6-03）
+
+访问日志（O2/O3）是新增的行为面：每个请求恰好一行结构化 JSON 写到 stdout，字段里的 request id、
+outcome、阶段耗时是排查与告警的输入。这一族把三句最容易在重构中静默丢失的话钉住；它们是入口层
+行为，用自起服务 + 替身上游验证，不走形式化模型。
+
+- 模型：无
+- 界限：{200 流式, 403 invalid_input, HEAD, 204, 304, 首块前断连, 中途断连, 上游失败} × {rid 合法, 非法, 缺失}
+- 假设：stdout 的一行 = `_write_access_log` 的一次调用；日志写失败不影响响应
+
+### S6-01 合法的 X-Request-Id 原样透传并回显，非法或缺失则换成新 id
+
+### 条件
+
+客户端请求带或不带 `X-Request-Id`。
+
+### 假设
+
+合法性由 `REQUEST_ID_RE` 定义（长度 ≤ 64 的可见 ASCII，不含空白与控制字符）。
+
+### 界限
+
+rid ∈ {合法, 非法（含空白/非 ASCII）, 缺失}。
+
+### 断言
+
+1. 合法 rid：转发给上游的 `X-Request-Id` 与响应头 `X-Request-Id` 都等于客户端传来的值；
+2. 非法或缺失：上游收到的与响应头回显的是同一个新 id，且不等于客户端传来的非法值。
+
+机检：`tests/test_observability.py::test_request_id_is_forwarded_and_echoed`、
+`::test_invalid_request_id_is_replaced`；改坏行见 `tests/mutation_registry.py`。
+
+### S6-02 每个请求恰好写一行访问日志
+
+### 条件
+
+任意代理请求，含 HEAD、204、304、流式提前断连、上游失败。
+
+### 假设
+
+stdout 的一行 = `_write_access_log` 的一次调用。
+
+### 界限
+
+界限见族首。
+
+### 断言
+
+对界限内每个请求，stdout 恰好新增一行 JSON，含 `rid`、`path`、`status`、`outcome`、`duration_ms`。
+
+机检：`tests/test_observability.py`（`# 性质：S6-02` 的 11 个用例）；改坏行见 `tests/mutation_registry.py`。
+
+### S6-03 失败按阶段分类，http 上游不误标为 tls
+
+### 条件
+
+上游调用或响应体读取抛出异常。
+
+### 假设
+
+阶段由 O3 计时适配器记录的 dns/connect/tls 推断，errno 取异常链上第一个带 errno 的 OSError。
+
+### 界限
+
+失败 ∈ {DNS 失败, 连接被拒, 响应头前断开, 响应体中断, http 上游失败, 第二跳失败}。
+
+### 断言
+
+1. `error_stage` ∈ {dns, connect, tls, header, body}，`outcome` = `_UPSTREAM_OUTCOME[error_stage]`；
+2. 没有 TLS 阶段记录时，失败不标为 `tls`；
+3. 第二跳的失败不复用第一跳记录的阶段。
+
+机检：`tests/test_observability.py`（`# 性质：S6-03` 的 7 个用例）；改坏行见 `tests/mutation_registry.py`。
 
 ---
 

@@ -13,9 +13,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 
 PROP_TAG_RE = re.compile(
-    r"((?:^# 性质：(S\d-\d+)\s+(.+)\n)+)((?:@[^\n]*\n)*)def (test_\w+)\(",
+    r"((?:^[ \t]*# 性质：(S\d-\d+)\s+(.+)\n)+)((?:[ \t]*@[^\n]*\n)*)[ \t]*def (test_\w+)\(",
     re.MULTILINE)
-PROP_LINE_RE = re.compile(r"^# 性质：(S\d-\d+)\s+(.+)$", re.MULTILINE)
+PROP_LINE_RE = re.compile(r"^[ \t]*# 性质：(S\d-\d+)\s+(.+)$", re.MULTILINE)
 FORBIDDEN_IN_TESTS = {"size_limit", "CHUNK_SIZE"}
 HARNESS_FILES = {"test_doc_traceability.py"}
 
@@ -41,13 +41,21 @@ def _defined_tests(path):
 
 
 # 明确不挂性质的用例（必须写理由），键是 文件::用例。
-# test_observability.py 整文件登记：它锁的是观测性改造新增的行为
-# （request-id 透传、访问日志字段、分阶段耗时、outcome 分类），
-# 不在 doc/specs.md 的 S1/S2 性质清单里，暂不挂性质编号。
+# test_observability.py 里锁 S6 三条性质的用例已在用例上方标性质；下面只登记
+# 辅助用例：它们覆盖的是性质背后的内部细节（_collect_phases 的算术、_TimedAdapter
+# 的池类装配、本地真实连接的计时），不对应性质清单里的任何一句，不单独挂编号，CI 里照常跑。
+# 新增的观测性用例要么标 `# 性质：S6-xx`，要么加进这个集合并写明理由。
+_OBSERVABILITY_AUXILIARY = {
+    "test_collect_phases_subtracts_connect_and_tls",
+    "test_collect_phases_without_connection_is_all_ttfb",
+    "test_timed_adapter_uses_timed_pools",
+    "test_connect_and_ttfb_against_local_server",
+}
 DECLARED_OFF = {
     f"test_observability.py::{name}":
-        "观测性用例：锁的是日志/计时新增行为，不在 specs 性质清单里"
+        "观测性辅助用例：只覆盖 S6 性质背后的内部细节（阶段算术 / 适配器装配），不单独挂编号"
     for name in _defined_tests(REPO / "tests" / "test_observability.py")
+    if name in _OBSERVABILITY_AUXILIARY
 }
 
 
@@ -133,7 +141,7 @@ def test_mutation_rows_match_their_property():
     for row in _rows():
         if row["property"] not in tagged:
             problems.append(f"{row['property']} 没有用例声明它")
-        file_part, _, func = row["must_fail"].partition("::")
+        file_part, func = row["must_fail"].split("::")[0], row["must_fail"].split("::")[-1]
         path = REPO / file_part
         if not path.exists() or func not in _defined_tests(path):
             problems.append(f"{row['property']} 的用例不存在：{row['must_fail']}")
@@ -145,7 +153,7 @@ def test_registered_rows_declare_layer_gap():
     problems = []
     for row in _rows():
         if row.get("unit"):
-            path_part, _, func = row["unit"].partition("::")
+            path_part, func = row["unit"].split("::")[0], row["unit"].split("::")[-1]
             if not (REPO / path_part).exists() or func not in _defined_tests(REPO / path_part):
                 problems.append(f"{row['property']}: unit 用例不存在")
         elif not row.get("why_no_unit", "").strip():

@@ -22,7 +22,7 @@
 |---|---|---|---|
 | ① 标签 | 用例上方 `# 性质：S1-01 <一句话>` | 这条用例**声称**锁哪条性质 | 声称得对不对 |
 | ② 结构机检 | `tests/test_doc_traceability.py`（10 条），CI 跑 | 编号、一句话、登记表自洽 | 用例是不是真的测到了那句话 |
-| ③ 改坏 | `scripts/mutation_check.py`（10 行），CI 跑 | 改坏后用例确实红；不改坏时必须绿 | 改坏范围是否恰当 |
+| ③ 改坏 | `scripts/mutation_check.py`（14 行），CI 跑 | 改坏后用例确实红；不改坏时必须绿 | 改坏范围是否恰当 |
 | ④ 语义评审 | 人读代码与性质原文，**不进 CI** | 拆句、边界取值、是否从入口测 | 自动化不了 |
 
 ## ② 的 10 条检查
@@ -39,6 +39,14 @@
 | `test_mutation_rows_match_their_property` | 登记行的性质被某条用例声明；`must_fail` 用例真实存在 | 性质没用例、用例被删或改名 |
 | `test_registered_rows_declare_layer_gap` | 登记行要么有 `unit` 用例，要么写 `why_no_unit` | 缺单元层却不说明，误以为入口层已足够 |
 | `test_ci_workflow_runs_the_harness` | workflow 必须跑 `pytest tests`、`mutation_check.py`、`tests/test_online.py`、`formal_check.py`、`tla_check.py`、`container_check.py`，且在 `pull_request` 上触发 | 删掉某个 CI 步骤后测试仍绿，门禁静默失效 |
+
+两点补充：
+
+- 标签行可以缩进：`unittest.TestCase` 里的方法同样写 `    # 性质：S6-02 每个请求恰好写一行访问日志`，
+  解析按行首空白无关处理；`unit` / `must_fail` 的节点 id 允许 `文件::类::方法` 三段。
+- `DECLARED_OFF` 只用于**辅助用例**——覆盖性质背后的内部细节、不对应性质清单里任何一句的用例，
+  登记时写清它辅助的是哪条性质。新功能要立性质就先在 `doc/specs.md` 写四段、再用标签挂到用例上，
+  不要整文件豁免。
 
 ## 入口层：全部走自起服务
 

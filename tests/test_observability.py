@@ -5,9 +5,7 @@
 """
 import io
 import json
-import os
 import socket
-import sys
 import unittest
 from contextlib import redirect_stdout
 
@@ -21,11 +19,13 @@ class _FakeAsset(object):
     content = b'icon'
 
 
-# main.py 导入时会拉取 favicon，测试环境屏蔽网络
+# main.py 导入时会拉取 favicon，测试环境屏蔽网络。
+# 导入方式必须与 conftest 一致（from app import main）：scripts/mutation_check.py
+# 以改坏后的目录为 cwd 跑用例，靠相对 cwd 的 `app` 包才能导到改坏版本；
+# 若按 __file__ 把仓库的 app/ 塞进 sys.path，改坏验证会静默失效。
 requests.get = lambda *args, **kwargs: _FakeAsset()
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'app'))
-import main  # noqa: E402
+from app import main  # noqa: E402  pylint: disable=wrong-import-position
 
 main.app.config['PROPAGATE_EXCEPTIONS'] = False
 
@@ -111,6 +111,7 @@ class ObservabilityTest(unittest.TestCase):
 
     # ---- O1 ----
 
+    # 性质：S6-01 合法 rid 原样透传并回显，非法或缺失则换成新 id
     def test_request_id_is_forwarded_and_echoed(self):
         self.fake = FakeResp([b'abc'], content_length=3)
         resp, _, _, recs = self._call(headers={'X-Request-Id': 'client-rid-123'})
@@ -119,6 +120,7 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(resp.headers['X-Request-Id'], 'client-rid-123')
         self.assertEqual(self.upstream_headers['X-Request-Id'], 'client-rid-123')
 
+    # 性质：S6-01 合法 rid 原样透传并回显，非法或缺失则换成新 id
     def test_invalid_request_id_is_replaced(self):
         self.fake = FakeResp([b'abc'], content_length=3)
         resp, _, _, recs = self._call(headers={'X-Request-Id': 'bad rid!'})
@@ -129,6 +131,7 @@ class ObservabilityTest(unittest.TestCase):
 
     # ---- O2 ----
 
+    # 性质：S6-02 每个请求恰好写一行访问日志
     def test_invalid_input_is_logged(self):
         buf = io.StringIO()
         with redirect_stdout(buf):
@@ -138,6 +141,7 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(len(recs), 1)
         self.assertEqual(recs[0]['outcome'], 'invalid_input')
 
+    # 性质：S6-02 每个请求恰好写一行访问日志
     def test_normal_stream_is_ok(self):
         self.fake = FakeResp([b'abc'], content_length=3)
         _, body, exc, recs = self._call()
@@ -162,6 +166,7 @@ class ObservabilityTest(unittest.TestCase):
         phases = main._collect_phases(0.050)
         self.assertEqual(phases, {'connect_ms': 0.0, 'tls_ms': 0.0, 'ttfb_ms': 50.0})
 
+    # 性质：S6-02 每个请求恰好写一行访问日志
     def test_short_body_is_truncated(self):
         self.fake = FakeResp([b'abc'], content_length=10)
         _, _, _, recs = self._call()
@@ -171,6 +176,7 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(recs[0]['content_length'], 10)
         self.assertTrue(recs[0]['truncated'])
 
+    # 性质：S6-03 outcome、error_stage、errno 由失败阶段与异常链决定，http 上游不误标为 tls
     def test_upstream_reset_is_classified(self):
         self.fake = FakeResp([b'abc'], content_length=10, error=ProtocolError('boom'))
         _, _, exc, recs = self._call()
@@ -180,6 +186,7 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(recs[0]['error_stage'], 'body')
         self.assertTrue(self.fake.closed)
 
+    # 性质：S6-03 outcome、error_stage、errno 由失败阶段与异常链决定，http 上游不误标为 tls
     def test_header_stage_error_is_classified_by_stage(self):
         def raise_reset(**kwargs):
             main._record_phase('connect_s', 0.01)
@@ -200,6 +207,7 @@ class ObservabilityTest(unittest.TestCase):
         self.assertNotIn('ttfb_ms', recs[0]['phases'])
         self.assertIsNotNone(recs[0]['waited_ms'])
 
+    # 性质：S6-03 outcome、error_stage、errno 由失败阶段与异常链决定，http 上游不误标为 tls
     def test_urllib3_multi_arg_wrapper_keeps_errno(self):
         # urllib3 2.x 把真正的错误放在 args[1]：
         # ProtocolError('Connection aborted.', ConnectionResetError(104, ...))
@@ -208,6 +216,7 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(errno, 104)
         self.assertIn('reset', detail)
 
+    # 性质：S6-03 outcome、error_stage、errno 由失败阶段与异常链决定，http 上游不误标为 tls
     def test_non_oserror_innermost_still_has_detail(self):
         # 对端未发响应就关闭连接时，最内层是 urllib3 的 RemoteDisconnected，
         # 它没有 errno；此时仍要记下类型与描述，否则日志只剩 ConnectionError。
@@ -219,6 +228,21 @@ class ObservabilityTest(unittest.TestCase):
         self.assertIn('RemoteDisconnected', detail)
         self.assertIn('Remote end closed', detail)
 
+    # 性质：S2-09 上游不可达时返回代理失败码，且不回显客户端凭据
+    def test_error_detail_in_log_is_redacted(self):
+        # 最内层不是 OSError 时 error_detail 退化成「类型名: str」；requests 的
+        # MaxRetryError 这类异常文本带着完整上游 URL（含 ?token=），不能原样写进 stdout 日志。
+        def raise_leaky(**kwargs):
+            raise requests.ConnectionError(
+                'HTTPSConnectionPool(host=h): Max retries exceeded with url: /a/b?token=SUPERSECRETTOKEN123')
+        main._session_request = raise_leaky
+        resp, body, _, recs = self._call()
+        self.assertEqual(resp.status_code, 500)
+        self.assertNotIn('SUPERSECRETTOKEN123', json.dumps(recs))
+        self.assertIn('token=', recs[0]['error_detail'])
+        self.assertNotIn(b'SUPERSECRETTOKEN123', body)
+
+    # 性质：S6-03 outcome、error_stage、errno 由失败阶段与异常链决定，http 上游不误标为 tls
     def test_dns_error_is_classified_by_errno(self):
         def raise_dns(**kwargs):
             raise requests.ConnectionError(socket.gaierror(-2, 'Name or service not known'))
@@ -229,6 +253,7 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(recs[0]['error_stage'], 'dns')
         self.assertEqual(recs[0]['errno'], -2)
 
+    # 性质：S6-03 outcome、error_stage、errno 由失败阶段与异常链决定，http 上游不误标为 tls
     def test_plain_http_header_error_is_not_classified_as_tls(self):
         main._reset_phases()
         main._mark_stage('connect')
@@ -236,6 +261,7 @@ class ObservabilityTest(unittest.TestCase):
         stage = main._error_stage(requests.ConnectionError(ConnectionResetError(104, 'reset')))
         self.assertEqual(stage, 'header')
 
+    # 性质：S6-03 outcome、error_stage、errno 由失败阶段与异常链决定，http 上游不误标为 tls
     def test_second_hop_failure_does_not_reuse_first_hop_phases(self):
         calls = {'n': 0}
 
@@ -260,6 +286,7 @@ class ObservabilityTest(unittest.TestCase):
         # 第一跳的 ttfb 不能出现在第二跳的失败日志里
         self.assertNotIn('ttfb_ms', recs[0]['phases'])
 
+    # 性质：S6-02 每个请求恰好写一行访问日志
     def test_head_is_logged_once_without_body(self):
         self.fake = FakeResp([b'abc'], content_length=3)
         _, _, _, recs = self._call(method='head')
@@ -272,6 +299,7 @@ class ObservabilityTest(unittest.TestCase):
         self.assertTrue(self.session.closed)
         self.assertEqual(set(recs[0]['phases']), {'connect_ms', 'tls_ms', 'ttfb_ms'})
 
+    # 性质：S6-02 每个请求恰好写一行访问日志
     def test_upstream_304_is_logged_once(self):
         self.fake = FakeResp([], status=304, headers={'ETag': '"x"'})
         resp, _, _, recs = self._call()
@@ -281,6 +309,7 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(recs[0]['bytes_sent'], 0)
         self.assertTrue(self.fake.closed)
 
+    # 性质：S6-02 每个请求恰好写一行访问日志
     def test_upstream_204_is_logged_once(self):
         self.fake = FakeResp([], status=204)
         resp, _, _, recs = self._call()
@@ -289,6 +318,7 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(recs[0]['bytes_sent'], 0)
         self.assertTrue(self.fake.closed)
 
+    # 性质：S6-02 每个请求恰好写一行访问日志
     def test_stream_closed_before_first_chunk_is_logged(self):
         self.fake = FakeResp([b'abc'], content_length=3)
         buf = io.StringIO()
@@ -302,6 +332,7 @@ class ObservabilityTest(unittest.TestCase):
         self.assertTrue(self.fake.closed)
         self.assertTrue(self.session.closed)
 
+    # 性质：S6-02 每个请求恰好写一行访问日志
     def test_stream_closed_midway_is_logged(self):
         self.fake = FakeResp([b'abc', b'def'], content_length=6)
         buf = io.StringIO()
@@ -316,6 +347,7 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(recs[0]['bytes_sent'], 3)
         self.assertTrue(self.fake.closed)
 
+    # 性质：S6-02 每个请求恰好写一行访问日志
     def test_invalid_content_length_does_not_fail(self):
         self.fake = FakeResp([b'abc'], headers={'Content-Length': 'abc'})
         _, body, exc, recs = self._call()
@@ -325,6 +357,7 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(recs[0]['outcome'], 'ok')
         self.assertIsNone(recs[0]['content_length'])
 
+    # 性质：S6-02 每个请求恰好写一行访问日志
     def test_error_response_is_still_logged(self):
         self.fake = FakeResp([b'abc'], content_length=3, headers={'X-Bad': 'a\nb'})
         resp, _, _, recs = self._call()
@@ -336,6 +369,7 @@ class ObservabilityTest(unittest.TestCase):
         self.assertTrue(self.fake.closed)
         self.assertTrue(self.session.closed)
 
+    # 性质：S6-02 每个请求恰好写一行访问日志
     def test_log_line_is_ascii_safe(self):
         buf = io.StringIO()
         with redirect_stdout(buf):
