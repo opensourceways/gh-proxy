@@ -9,7 +9,7 @@
 
 **编号规则**：`<spec 号>-<两位序号>`，例如 `S1-01`。编号只是标识，没有语义。
 
-`scripts/formal_check.py` 读本文件的 `被建模文件` 与 `blob` 两行做 STALE 比对，
+`scripts/formal_check.py` 读本文件的 `被建模文件` / `blob` 配对做 STALE 比对（`app/main.py` 与 `app/asgi.py`），
 核对本文件的 `## <编号>` 顺序与 `formal/spec.py` 实现的顺序一致，然后按各族的界限枚举；
 结论由脚本打印进 CI 日志与 job summary，**不写回本文件**（设计 D4 已定：本文件只放声明式输入）。
 
@@ -118,6 +118,9 @@ python scripts/formal_check.py --slots 2000 --read-timeout 60 \
 
 ## S5 上游占用有上界
 
+- 被建模文件：`app/asgi.py`
+- blob：`e45a877d254d955b01bb3bfee38fad41a8c4454a`
+
 | 编号 | 性质 | 判据 | 现在 |
 |---|---|---|---|
 | S5-01 | 凡被占用的槽位，最终都会释放 | TLA+ 模型检测（`formal/tla/GhProxyAsync.tla`；Flask 版模型见 `GhProxyWorkers.tla`） | 成立（超时 + 速率下限 + 断开取消） |
@@ -143,6 +146,11 @@ python scripts/formal_check.py --slots 2000 --read-timeout 60 \
 
 `trickle.cfg` 与 `trickle_ok.cfg` 是 §4.1 的形式化判据：**读超时是「两次读之间」的窗口，
 每 30s 1 字节永远不会触发；只有速率下限能让槽位归还**。
+
+G5 的内存/fd 另有一份抽象模型 `GhProxyStreaming.tla`（streaming.cfg / buffer_all.cfg）：
+每请求最多持有一个 chunk 缓冲、每个在途请求一条上游连接，内存与 fd 的界不随 body 长度增长；
+`buffer_all.cfg` 是反控（整体读入内存），`Safety` 必被违反。真实 826MB 响应的 RSS/fd
+由容器 C5 实测。
 
 `S5-01` 的写法有过一次教训：最初写成 `<>(inFlight = {})`，初始状态 `inFlight` 就是空的，
 第一步就成立，永远绿——空真。改成「凡占用过 → 最终不再占用」之后才真的会红。
@@ -419,7 +427,7 @@ T ≥ 0 全量（Z3 量化）。
 | stale | `app/main.py` 的 blob 与本文件记录的不一致（穷举矩阵的规格也会受影响） | 2 |
 | 界限内通过 | 部署容量三条在容器 profile 上成立，且 Z3 的三条定理全部 `unsat`（证出）；穷举矩阵在 pytest job 里另外判定 | 0 |
 | 无结论 | Z3 返回 `unknown`（没证出来） | 3（拦合并） |
-| config-error | 本文件缺 `被建模文件` / `blob`，或性质编号与模型实现不一致 | 4 |
+| config-error | 本文件缺 `被建模文件` / `blob`（或两者数量不等），或性质编号与模型实现不一致 | 4 |
 
 ---
 

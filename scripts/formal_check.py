@@ -51,17 +51,18 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        modeled, recorded = spec.read_spec()
+        pairs = spec.read_spec()
     except spec.SpecError as exc:
         print(f"FORMAL_RESULT: config-error（{exc}）")
         return 4
 
-    current = spec.current_blob(modeled)
-    if current != recorded:
-        print(f"FORMAL_RESULT: stale（{modeled} 的 blob 变了："
-              f"规约记 {recorded[:12]}，当前 {current[:12]}）")
-        print("模型没跟上代码：复审容量三条性质后更新 doc/specs.md 的 blob 行。")
-        return 2
+    for modeled, recorded in pairs:
+        current = spec.current_blob(modeled)
+        if current != recorded:
+            print(f"FORMAL_RESULT: stale（{modeled} 的 blob 变了："
+                  f"规约记 {recorded[:12]}，当前 {current[:12]}）")
+            print("模型没跟上代码：复审后更新 doc/specs.md 的 blob 行。")
+            return 2
 
     if args.slots:
         cfg = capacity.deployment_config(

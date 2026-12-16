@@ -209,6 +209,7 @@
 | 4. §4.1 速率下限 / 总时长上限 | 已实现：低速默认 1MiB/s 持续 60s（`GH_PROXY_LOW_SPEED_LIMIT` / `GH_PROXY_LOW_SPEED_TIME`）；总时长上限默认关闭（`GH_PROXY_MAX_DURATION=0`，设计不建议单一总时长） | `app/asgi.py` |
 | 仓库容器链路切换 | 已实现：nginx `proxy_pass` → uvicorn（`start.sh` / `Dockerfile` / `entrypoint.sh`） | 本仓库 |
 | 容器级验收 T4/T5 | 已实现：C5（826MB 响应 RSS/fd）与 C6（涓流 60s 被中断） | `scripts/container_check.py`、`tests/integration/` |
+| 形式化模型 | `GhProxyAsync.tla` 加涓流/低速；`GhProxyStreaming.tla` 加 G5（内存/fd 有界） | `formal/tla/`、`scripts/tla_check.py` |
 | 部署侧 | 未做：`ascend-ci-deployment` 的 nginx.conf 与 server-deployment 仍是 `uwsgi_pass` / `UWSGI_*` | 另一仓库 |
 
 ### 11.1 ASGI 实现（方案 C：Starlette + httpx）

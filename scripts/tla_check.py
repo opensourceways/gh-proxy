@@ -16,6 +16,8 @@
 | Async | `trickle.cfg` | 读超时开，但上游涓流、无速率下限 | `SlotRelease` 必被违反；`AllAnswered` 必须成立 |
 | Async | `trickle_ok.cfg` | 同上但打开速率下限 | 通过 |
 | Async | `nocap.cfg` | 不设上限 | 通过（`CapInvariant` 在不设上限时没有内容） |
+| Streaming | `streaming.cfg` | G5：每请求最多一个 chunk 缓冲，内存/fd 有界 | 通过 |
+| Streaming | `buffer_all.cfg` | 反控：整体读入内存（BadBuffering） | `Safety` 必被违反 |
 
 第二份的 `AllAnswered` 必须成立是这次建模的重点：真实事故里客户端全都拿到了 504，
 不是「请求没有结果」，而是 **worker 被永久占住**。如果 `AllAnswered` 也报违反，
@@ -67,6 +69,14 @@ CASES = (
      (NO_ERROR,),
      ("was violated", "is violated"),
      "ASGI 版：不设上限 → 通过（CapInvariant 此时没有内容）"),
+    ("GhProxyStreaming.tla", "streaming.cfg",
+     (NO_ERROR,),
+     ("was violated", "is violated"),
+     "G5 流式转发：每请求最多一个 chunk 缓冲 → 内存与 fd 有界"),
+    ("GhProxyStreaming.tla", "buffer_all.cfg",
+     ("Invariant Safety is violated",),
+     ("No error has been found",),
+     "G5 反控：整体读入内存 → Safety 必被违反"),
 )
 
 
