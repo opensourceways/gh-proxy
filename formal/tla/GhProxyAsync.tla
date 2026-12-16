@@ -9,12 +9,13 @@
 \*   AllAnswered    每个请求最终都有结果（成功 / 代理失败 / 客户端 504 / 客户端断开）
 \*   SlotRelease    占过槽位的请求最终都会归还槽位（活性，这才是「不会把服务占死」）
 \*
-\* 四个配置：
+\* 五个配置：
 \*   async.cfg        K=2，超时开、取消开、低速开 → 三条都必须成立（要实现的 ASGI 行为）
 \*   stuck.cfg        K=2，超时关、取消关、低速关 → AllAnswered 仍成立（nginx 60s 会给 504），
 \*                    但 SlotRelease 必须被违反
 \*   trickle.cfg      K=2，读超时开、取消关、低速关 → 涓流上游（有字节但极慢）永远不会触发
 \*                    读超时；AllAnswered 仍成立（504），SlotRelease 必须被违反
+\*   trickle_ok.cfg  同上但打开速率下限 → 涓流被中断，槽位归还
 \*   nocap.cfg        CapEnabled=FALSE（不设上限）→ CapInvariant 变成恒真，
 \*                    用来确认「这条不变式只有在开了上限时才有内容」
 \*

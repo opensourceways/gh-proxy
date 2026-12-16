@@ -148,8 +148,8 @@ formal 内部串行：STALE 不过就是红，不跑验证器。
 ```bash
 pytest tests -q -m 'not integration and not online'    # 离线用例（Flask + ASGI）
 python scripts/mutation_check.py                        # 改坏验证（13 行）
-python scripts/formal_check.py                          # STALE + 容量三条的 Z3 复核
-python scripts/tla_check.py                             # TLA+ 3 模型 9 配置（需 JVM + tla2tools.jar）
+python scripts/formal_check.py                          # STALE + 容量模型与 Z3 复核
+python scripts/tla_check.py                             # TLA+ 2 模型 7 配置（需 JVM + tla2tools.jar）
 python scripts/container_check.py --image gh-proxy:ci   # 部署层验收 C0–C7（需 docker）
 ```
 
@@ -234,7 +234,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收 C0–C
 | 容器验收 | `scripts/container_check.py`（C0/C1/C3/C4/C5/C6/C7） | 部署层的语义、容量、内存/fd、涓流、持续 QPS |
 
 实跑（2026-12-16）：`pytest -m 'not integration and not online'` 107 passed（含 5 条穷举矩阵）、
-`mutation_check` 13 行通过、`formal` proved（Z3 三条定理）、`tla` 7 份配置符合预期；
+`mutation_check` 13 行通过、`formal` proved（Z3 四条定理）、`tla` 7 份配置符合预期；
 本地容器检查 `CONTAINER_RESULT: pass`（C0/C1/C3/C4/C5/C6/C7）。
 
 - **38 条性质**（S1 22 + S2 9 + S3 3 + S4 1 + S5 3）；34 条在用例上方有 `# 性质` 标签
@@ -436,7 +436,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收 C0–C
 | `tests/test_doc_traceability.py` | 性质挂靠 + 性质编号/判据/ASGI 覆盖互检（13 条） | 已改 |
 | `tests/mutation_registry.py` | 支持 `file`（默认 `app/main.py`，ASGI 行 `app/asgi.py`）；13 行 | 已改 |
 | `tests/integration/ACCEPTANCE.md` | 部署层集成验收标准（不属于五步工作流） | **已落地** |
-| `formal/proof.py` | S3 的闭式解与 Z3 复核（∀T、∀c；命题平凡，不是卖点） | **已落地**（3 条定理） |
+| `formal/proof.py` | S3 的闭式解与 Z3 复核（∀T、∀c；命题平凡，不是卖点） | **已落地**（4 条定理） |
 | `formal/tla/` | 2 个 TLA+ 模型、7 份配置：Async（槽位/超时/涓流）、Streaming（G5 内存/fd） | **已落地**（正反配置都有，见 `tla_check.py`） |
 | `scripts/tla_check.py` | 跑 TLC 并核对每份配置的期望（防模型空转） | **已落地**（7 份配置） |
 | `Makefile` | 统一入口；本仓库当前没有 Makefile | 未做（入口见 §2.6） |

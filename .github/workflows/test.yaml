@@ -36,7 +36,7 @@ jobs:
         run: python scripts/mutation_check.py
 
   formal:
-    name: 形式化检查（STALE + 容量三条的 Z3 证明）
+    name: 形式化检查（STALE + 容量模型与 Z3 复核）
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -74,7 +74,7 @@ jobs:
           mkdir -p .tla
           curl -sSL -o .tla/tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
 
-      # 3 个模型、9 份配置：正反配置都有（见 scripts/tla_check.py）
+      # 2 个模型、7 份配置：正反配置都有（见 scripts/tla_check.py）
       - name: TLA check
         env:
           TLA2TOOLS: .tla/tla2tools.jar

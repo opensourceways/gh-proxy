@@ -350,7 +350,7 @@ spec 变成**配置上的可判定断言**，并枚举上游耗时给出容量�
   切到 ASGI 后没有 worker，一个协程占一个槽位，挂起时不占线程；上限低于 2000 时，
   突发里超出的请求会直接 503（S5-03 的快速失败），「2000 个全部完成」就不成立。
 - 参数来源（不写死）：`scripts/container_check.py` 的 `PROD_ENV` / `BURST` / `ORIGIN_DELAY` /
-  `CONSUME_WINDOW`，`tests/integration/nginx.prod.conf` 的 `uwsgi_read_timeout`
+  `CONSUME_WINDOW`，`tests/integration/nginx.prod.conf` 的 `proxy_read_timeout`
 - `somaxconn` / `listen backlog` 钉成显式值，**不读宿主机 `/proc`**（CI 结论不能因为 runner 镜像换默认
   sysctl 而变红变绿）：容器 profile = 4096（判定用），生产 profile = 128（只打印）；
   环境变量 `SOMAXCONN` 可覆盖容器 profile 做临时评估
@@ -434,7 +434,7 @@ T ≥ 0 全量（Z3 量化）。
 |---|---|---|
 | violation | 界限内存在使某条性质为假的组合，打印反例 | 1 |
 | stale | `app/main.py` 的 blob 与本文件记录的不一致（穷举矩阵的规格也会受影响） | 2 |
-| 界限内通过 | 部署容量三条在容器 profile 上成立，且 Z3 的三条定理全部 `unsat`（证出）；穷举矩阵在 pytest job 里另外判定 | 0 |
+| 界限内通过 | 部署容量三条在容器 profile 上成立，且 Z3 的四条定理全部 `unsat`（证出）；穷举矩阵在 pytest job 里另外判定 | 0 |
 | 无结论 | Z3 返回 `unknown`（没证出来） | 3（拦合并） |
 | config-error | 本文件缺 `被建模文件` / `blob`（或两者数量不等），或性质编号与模型实现不一致 | 4 |
 

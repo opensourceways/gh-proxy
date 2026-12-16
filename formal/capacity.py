@@ -5,7 +5,7 @@
 （S3-01 / S3-02 / S3-03），并枚举上游耗时给出容量边界。
 
 参数不写死：`scripts/container_check.py` 的常量、`tests/integration/nginx.prod.conf`
-的 `uwsgi_read_timeout`。
+的 `proxy_read_timeout`。
 
 `somaxconn` **钉成两个 profile**，不读宿主机 `/proc`：CI 的结论不能因为 runner 镜像
 换了默认 sysctl 就变红变绿。

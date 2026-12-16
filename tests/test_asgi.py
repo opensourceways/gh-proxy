@@ -185,7 +185,7 @@ def test_over_cap_returns_503(monkeypatch):
     assert b"too many in-flight" in content
 
 
-# 性质：S5-01 凡被占用的 worker，最终都会释放
+# 性质：S5-01 凡被占用的槽位，最终都会释放
 def test_upstream_is_closed_after_stream():
     """流结束后必须关上游：不关就只是「不再读」，连接和槽位都还占着。"""
     closed = []
@@ -211,7 +211,7 @@ def test_upstream_is_closed_after_stream():
     assert closed, "上游流没有被关闭（S5-01：槽位/连接会泄漏）"
 
 
-# 性质：S5-01 凡被占用的 worker，最终都会释放
+# 性质：S5-01 凡被占用的槽位，最终都会释放
 def test_slot_counter_returns_to_zero():
     def mock(request):
         return httpx.Response(200, headers={"Content-Length": "2"}, stream=_Body(b"ok"))
@@ -234,7 +234,7 @@ def test_upstream_timeout_becomes_proxy_error():
     assert b"ReadTimeout" in content
 
 
-# 性质：S5-01 凡被占用的 worker，最终都会释放
+# 性质：S5-01 凡被占用的槽位，最终都会释放
 def test_trickle_upstream_is_aborted_by_low_speed(monkeypatch):
     """涓流（每 30s 1 字节那类）读超时管不到，必须靠速率下限中断并归还槽位。"""
     monkeypatch.setattr(asgi, "LOW_SPEED_TIME", 0.25)
@@ -262,7 +262,7 @@ def test_trickle_upstream_is_aborted_by_low_speed(monkeypatch):
     assert asgi._inflight is None or asgi._inflight.used == 0, "低速中断后槽位没归还"
 
 
-# 性质：S5-01 凡被占用的 worker，最终都会释放
+# 性质：S5-01 凡被占用的槽位，最终都会释放
 def test_max_duration_aborts_long_stream(monkeypatch):
     """总时长上限默认关闭；显式打开后到点中断并归还槽位。"""
     monkeypatch.setattr(asgi, "LOW_SPEED_LIMIT", 0)

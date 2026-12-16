@@ -26,7 +26,7 @@
 
 当前容器判定配置 K=2000、窗口 600s、上游 8s：批数=1，`T + c ≤ 600`；生产默认
 K=2000、nginx `proxy_read_timeout` 60s：批数=1，`T + c ≤ 60`。两个方向都证：
-`overhead_budget` 给出 c 的预算，`over_bound_T` 给出 T 无法再放宽。
+`overhead_budget` 给出 c 的预算，`bound_tight` 给出 T 无法再放宽。
 
 --- 这不是这套设计的卖点 -----------------------------------------------------
 
@@ -81,8 +81,8 @@ def theorems(cfg):
     """返回 ([(性质, 名字, 陈述, claim)], 上下文)。
 
     上界不硬编码：由配置推出
-        batches = ceil(N/W)
-        limit   = min(uwsgi_read_timeout, 排空窗口)
+        batches = ceil(N/K)
+        limit   = min(proxy_read_timeout, 排空窗口)
         max_t   = limit // batches          ← 上游最多能慢到几秒
         budget  = (limit - batches×max_t)/batches   ← 每请求开销还剩多少
     """

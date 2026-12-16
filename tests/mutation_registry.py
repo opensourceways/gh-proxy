@@ -14,7 +14,7 @@ ROWS = [
     {
         "property": "S5-01",
         "file": "app/asgi.py",
-        "clause": "凡被占用的 worker，最终都会释放",
+        "clause": "凡被占用的槽位，最终都会释放",
         "find": "                        if rate < LOW_SPEED_LIMIT:",
         "replace": "                        if False:",
         "why_no_unit": "低速判定在流式生成器里，只有让上游持续慢速吐字节才能观察中断与槽位归还",
@@ -23,7 +23,7 @@ ROWS = [
     {
         "property": "S5-01",
         "file": "app/asgi.py",
-        "clause": "凡被占用的 worker，最终都会释放",
+        "clause": "凡被占用的槽位，最终都会释放",
         "find": "        finally:\n            await upstream.aclose()\n            _release()",
         "replace": "        finally:\n            await upstream.aclose()",
         "why_no_unit": "槽位归还在流式生成器的 finally 里，只有走完一次完整响应才能观察到计数没减",
