@@ -8,6 +8,7 @@
 import requests
 
 from app import main as ghproxy
+from matrix_support import FakeSession
 
 
 class _FakeUpstreamResponse:
@@ -34,7 +35,7 @@ def test_upstream_tls_verification_is_not_disabled(client, gh, monkeypatch):
         captured.append(kwargs)
         return _FakeUpstreamResponse()
 
-    monkeypatch.setattr(ghproxy.requests, "request", fake_request)
+    monkeypatch.setattr(ghproxy, "_new_session", lambda: FakeSession(fake_request))
 
     client.get("/https://github.com/octocat/Hello-World/archive/master.zip")
 

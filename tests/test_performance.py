@@ -8,6 +8,7 @@
 import requests
 
 from app import main as ghproxy
+from matrix_support import FakeSession
 
 
 class _LazyRaw:
@@ -61,7 +62,7 @@ def test_response_body_is_streamed_not_buffered(client, gh, monkeypatch):
     def fake_request(method=None, url=None, **kwargs):
         return _StreamingOnlyUpstream(chunks)
 
-    monkeypatch.setattr(ghproxy.requests, "request", fake_request)
+    monkeypatch.setattr(ghproxy, "_new_session", lambda: FakeSession(fake_request))
 
     resp = client.get("/https://github.com/octocat/Hello-World/archive/master.zip")
 

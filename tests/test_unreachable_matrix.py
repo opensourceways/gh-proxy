@@ -68,7 +68,8 @@ def run_matrix():
 
                         harness.patch(harness.raiser(failure))
                         stderr = io.StringIO()
-                        with contextlib.redirect_stderr(stderr):
+                        stdout = io.StringIO()
+                        with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(stdout):
                             resp = harness.get(query, headers=headers,
                                                allow_redirects=False, timeout=10)
                         combo = f"{kind} path={path} token={with_token} auth={auth_name}"
@@ -80,6 +81,7 @@ def run_matrix():
                         body_text = resp.text
                         header_text = "\n".join(f"{k}: {v}" for k, v in resp.headers.items())
                         stderr_text = stderr.getvalue()
+                        stdout_text = stdout.getvalue()
                         if resp.status_code not in (500, 502):
                             problems.append(
                                 f"{combo} → 状态码 {resp.status_code} 不是代理失败码 {{500,502}}")
@@ -90,6 +92,8 @@ def run_matrix():
                                 problems.append(f"{combo} → 响应头带出凭据：{short(header_text, 80)}")
                             if secret in stderr_text:
                                 problems.append(f"{combo} → stderr 带出凭据：{short(stderr_text, 80)}")
+                            if secret in stdout_text:
+                                problems.append(f"{combo} → stdout 访问日志带出凭据：{short(stdout_text, 80)}")
                         harness.patch(harness.fake_upstream)
     return problems
 

@@ -8,6 +8,7 @@
 import requests
 
 from app import main as ghproxy
+from matrix_support import FakeSession
 
 
 class _FakeUpstreamResponse:
@@ -44,7 +45,7 @@ def _capture_prepared_headers(monkeypatch):
         captured.append({"url": url, "headers": dict(prepared.headers)})
         return _FakeUpstreamResponse()
 
-    monkeypatch.setattr(ghproxy.requests, "request", fake_request)
+    monkeypatch.setattr(ghproxy, "_new_session", lambda: FakeSession(fake_request))
     return captured
 
 
@@ -83,7 +84,7 @@ def test_collapsed_double_slash_is_restored_before_upstream(client, gh, monkeypa
         calls.append(url)
         return _FakeUpstreamResponse()
 
-    monkeypatch.setattr(ghproxy.requests, "request", fake_request)
+    monkeypatch.setattr(ghproxy, "_new_session", lambda: FakeSession(fake_request))
 
     resp = client.get("/https:/github.com/octocat/Hello-World/archive/master.zip")
 

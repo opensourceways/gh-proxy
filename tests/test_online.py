@@ -4,7 +4,7 @@
 默认不跑：需要外网。CI 用 `-m 'not integration and not online'` 排除；
 手动跑：`pytest tests/test_online.py -q`（或 `-m online`）。
 
-与入口层的区别只有一个：不替换 `requests.request`，让代理真的去访问 github.com。
+与入口层的区别只有一个：不替换回源调用，让代理真的去访问 github.com。
 """
 
 # Third Party Libraries

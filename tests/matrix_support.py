@@ -8,9 +8,8 @@
 
 1. `app/main.py` 在 import 阶段会 `requests.get` 拉首页与 favicon，这里与 `tests/conftest.py`
    一样先桩掉再导入。
-2. 上游替身要打在 `ghproxy.requests.request` 上，而 `ghproxy.requests` 与 `requests`
-   是同一个模块对象——补丁会波及矩阵自己发往本地服务的请求。因此保存 `original_request`，
-   出站请求只用它。
+2. 上游替身要打在 `ghproxy._new_session`（回源 Session 工厂）上，测试期间
+   `requests.request` 本身不被改动，出站请求照常使用。
 """
 
 # Standard Library
@@ -78,11 +77,26 @@ def _start_silent_listener():
     return server, port
 
 
+class FakeSession:
+    """把上游替身函数包装成 Session 的形状（request/close），供替换 _new_session 用。"""
+
+    def __init__(self, func):
+        self._func = func
+
+    def request(self, **kwargs):
+        return self._func(**kwargs)
+
+    def close(self):
+        pass
+
+
 class Harness:
     """自起 gh-proxy + 上游替身 + 静默端点；出站请求永远用原始 requests。"""
 
     def __init__(self):
         self.original_request = requests.request
+        self.original_new_session = None
+        self.ghproxy = None
         self.queue = []
         self.calls = []
         self.server = None
@@ -100,6 +114,8 @@ class Harness:
             requests.get = original_get
         ghproxy.white_list, ghproxy.black_list, ghproxy.pass_list = [], [], []
         ghproxy.jsdelivr = 0
+        self.ghproxy = ghproxy
+        self.original_new_session = ghproxy._new_session
 
         logging.getLogger("werkzeug").setLevel(logging.ERROR)
         self.server = make_server("127.0.0.1", 0, ghproxy.app)
@@ -113,7 +129,7 @@ class Harness:
         self.server.shutdown()
         self.thread.join(timeout=5)
         self.silent.close()
-        requests.request = self.original_request
+        self.ghproxy._new_session = self.original_new_session
         return False
 
     def fake_upstream(self, method=None, url=None, **kwargs):
@@ -129,7 +145,8 @@ class Harness:
         return _raiser
 
     def patch(self, replacement):
-        requests.request = replacement
+        """把上游替身（fake_upstream / raiser）装到回源 Session 工厂上。"""
+        self.ghproxy._new_session = lambda: FakeSession(replacement)
 
     def request(self, method, path, **kwargs):
         return self.original_request(method, self.base + path, **kwargs)

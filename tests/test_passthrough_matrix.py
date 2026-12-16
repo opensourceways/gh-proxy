@@ -36,6 +36,9 @@ PATH = "/github.com/octocat/Hello-World/archive/master.zip"
 # 框架自己加的响应头：WSGI 服务器与测试客户端加的，不算「多出来的上游头」
 FRAMEWORK_HEADERS = {"server", "date", "connection"}
 
+# 代理自己加的响应头：after_request 回显请求 id（X-Request-Id），不算「多出来的上游头」
+PROXY_HEADERS = {"x-request-id"}
+
 # S1-01 的客户端变体：方法、路径、客户端头集合各不同
 CLIENT_VARIANTS = (
     ("GET", PATH, dict(CLIENT_HEADERS)),
@@ -88,7 +91,7 @@ def _check_response_headers(problems, resp, upstream_headers, combo):
     upstream_lower = {name.lower() for name in upstream_headers}
     for name, value in resp.headers.items():
         lower = name.lower()
-        if lower in upstream_lower or lower in FRAMEWORK_HEADERS:
+        if lower in upstream_lower or lower in FRAMEWORK_HEADERS or lower in PROXY_HEADERS:
             continue
         if lower == "content-type" and "content-type" not in upstream_lower:
             continue  # 上游没给 Content-Type 时 Flask 补一个默认值
