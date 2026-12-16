@@ -18,7 +18,7 @@
 
 - 有界穷举矩阵 5 条（S1-01…04、S2-09）在 `tests/`（Flask 兼容层与 ASGI 入口各一套），不是形式化验证；
 - 形式化建模：S3-01…03 容量（闭式解 + Z3 复核，`formal/proof.py`）、S5-01/02 活性
-  （TLA+，`formal/tla/GhProxyAsync.tla` / `GhProxyWorkers.tla`）、G5 内存/fd
+  （TLA+，`formal/tla/GhProxyAsync.tla`）、G5 内存/fd
   （`formal/tla/GhProxyStreaming.tla`）；
 - S4-01 持续 200 QPS 由容器 C7 实测；`doc/specs.md` 五条 spec 共 38 条性质；
 - CI 五个 job（pytest / formal / tla / container / online）；四种结论（界限内通过 /
@@ -68,7 +68,7 @@
 | mutation_check | 已有：用例对已知退化是否敏感（13 行） |
 | online | 已有：自起服务 + 真实上游（Flask 与 ASGI 各一套） |
 | formal | 新增：先 STALE（`app/main.py` / `app/asgi.py`），再跑容量模型与 Z3 复核（D9） |
-| tla | 新增：TLA+ 模型检测（3 个模型、9 份配置；`scripts/tla_check.py`） |
+| tla | 新增：TLA+ 模型检测（2 个模型、7 份配置；`scripts/tla_check.py`） |
 | container | 新增：nginx → uvicorn 容器验收（C0/C1/C3/C4/C5/C6/C7） |
 
 formal 内部串行：STALE 不过就是红，不跑验证器。
@@ -158,7 +158,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收 C0–C
 | pytest | 全绿 | 用例失败 | 修代码或修用例 |
 | mutation_check | 每行「不改坏绿、改坏红」 | 改坏后仍绿 / `find` 不唯一 | 补用例，或同步登记行 |
 | formal | 退出 0（容量三条 + 定理证出） | 1 反例 / 2 stale / 3 无结论 / 4 配置错 | 1 → 第 4 步反例变用例；2 → 复审并同步模型；3 → 收紧界限；4 → 修规约或脚本 |
-| tla | 9 份配置都符合期望 | 某份该绿不绿 / 该红不红 | 修模型、修配置，或回 D6 改假设 |
+| tla | 7 份配置都符合期望 | 某份该绿不绿 / 该红不红 | 修模型、修配置，或回 D6 改假设 |
 | container | 部署 spec 达成 | C0–C7 任一红 | 改配置，或改 spec |
 
 改代码时的顺序（现有门禁只能抓「对不上」，抓不到「漏了」）：
@@ -172,7 +172,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收 C0–C
 
 | | 穷举测试（不是形式化验证） | 解析模型 + 证明 | 状态机模型 |
 |---|---|---|---|
-| 代码 | `tests/test_passthrough_matrix.py`、`tests/test_unreachable_matrix.py`、`tests/test_asgi_matrix.py` | `formal/capacity.py`、`formal/proof.py` | `formal/tla/GhProxyWorkers.tla`、`GhProxyAsync.tla`、`GhProxyStreaming.tla` |
+| 代码 | `tests/test_passthrough_matrix.py`、`tests/test_unreachable_matrix.py`、`tests/test_asgi_matrix.py` | `formal/capacity.py`、`formal/proof.py` | `formal/tla/GhProxyAsync.tla`、`GhProxyStreaming.tla` |
 | 工具 | pytest（直接跑真实代码） | Z3（SMT） | TLC（模型检测） |
 | 算形式化验证吗 | **不算**：只在枚举到的点上给结论 | 算 | 算 |
 | 验什么 | 真实实现的有限输入组合（Flask + ASGI 各一套） | 排队算术（容量 / 持续 QPS 的并发上界），不跑服务 |
@@ -234,7 +234,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收 C0–C
 | 容器验收 | `scripts/container_check.py`（C0/C1/C3/C4/C5/C6/C7） | 部署层的语义、容量、内存/fd、涓流、持续 QPS |
 
 实跑（2026-12-16）：`pytest -m 'not integration and not online'` 107 passed（含 5 条穷举矩阵）、
-`mutation_check` 13 行通过、`formal` proved（Z3 三条定理）、`tla` 9 份配置符合预期；
+`mutation_check` 13 行通过、`formal` proved（Z3 三条定理）、`tla` 7 份配置符合预期；
 本地容器检查 `CONTAINER_RESULT: pass`（C0/C1/C3/C4/C5/C6/C7）。
 
 - **38 条性质**（S1 22 + S2 9 + S3 3 + S4 1 + S5 3）；34 条在用例上方有 `# 性质` 标签
@@ -387,7 +387,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收 C0–C
 ### D12 第一个 PR 只立一条常设判据
 
 - **主张**：第一个 PR 只做一件事：把 D5 定的第一组做成模型 + `formal` job + `STALE` 检测。
-  （实际落地已扩展为 3 个 TLA 模型、容量 Z3 与 3 个穷举矩阵。）
+  （实际落地已扩展为 2 个 TLA 模型、容量 Z3 与 3 个穷举矩阵。）
 - **验收分两段**：
   1. **签字前的前瞻性敏感度验证**：预埋贴近真实的退化，确认它们能绕过现有 `pytest`
      而被模型拦住。已实跑 5 个，全部变红（`doc/specs.md` 附录）。
@@ -406,7 +406,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收 C0–C
 
 - 一个模型只描述一个模块的一小组不变式；不变式总数控制在 5 条以内；
 - 代码大改就重写模型，不在旧模型上打补丁；
-- 模型数量设上限（现在 3 个 TLA 模型 + 1 个容量模型），新增必须删掉一个或说明理由；
+- 模型数量设上限（现在 2 个 TLA 模型 + 1 个容量模型），新增必须删掉一个或说明理由；
 - `STALE` 是硬红灯：代码改了模型没跟上，等于这条性质没人看。
 
 ---
@@ -417,7 +417,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收 C0–C
 
 | 阶段 | 内容 | 退出标准 |
 |---|---|---|
-| **0（本 PR）** | `doc/specs.md`（五条 spec、38 条性质）、`scripts/formal_check.py`（STALE + 容量 + Z3）、`formal/tla/`（3 个模型、9 份配置）、`tests/integration/ACCEPTANCE.md`（C0–C7）以及 Flask/ASGI 两套用例 | 五个 job 全绿；`formal` 的四种结论与 `tla` 的正反配置都能实跑 |
+| **0（本 PR）** | `doc/specs.md`（五条 spec、38 条性质）、`scripts/formal_check.py`（STALE + 容量 + Z3）、`formal/tla/`（2 个模型、7 份配置）、`tests/integration/ACCEPTANCE.md`（C0–C7）以及 Flask/ASGI 两套用例 | 五个 job 全绿；`formal` 的四种结论与 `tla` 的正反配置都能实跑 |
 | 1 | 工具适配与降噪：性质形态 → 验证手段的映射（哪些归性质测试、哪些才建模型）；STALE 从整文件 blob 收窄到符号级；豁免清单 | 每条性质写明用什么手段、为什么；STALE 误报下降 |
 | 2 | 异步重写压测：`formal-spec-review`（含空真性检验）；S5/§4.1/G5 的模型已经落地，继续补更多并发/资源模型 | 出现一次「模型红、用例没红」（D12） |
 | 3 | 五向追溯：spec → 性质 → 判据 → 模型/用例 → 源码 | 每条性质必须有判据，机器可查 |
@@ -437,8 +437,8 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收 C0–C
 | `tests/mutation_registry.py` | 支持 `file`（默认 `app/main.py`，ASGI 行 `app/asgi.py`）；13 行 | 已改 |
 | `tests/integration/ACCEPTANCE.md` | 部署层集成验收标准（不属于五步工作流） | **已落地** |
 | `formal/proof.py` | S3 的闭式解与 Z3 复核（∀T、∀c；命题平凡，不是卖点） | **已落地**（3 条定理） |
-| `formal/tla/` | 3 个 TLA+ 模型、9 份配置：Workers（同步版）、Async（槽位/超时/涓流）、Streaming（G5 内存/fd） | **已落地**（正反配置都有，见 `tla_check.py`） |
-| `scripts/tla_check.py` | 跑 TLC 并核对每份配置的期望（防模型空转） | **已落地**（9 份配置） |
+| `formal/tla/` | 2 个 TLA+ 模型、7 份配置：Async（槽位/超时/涓流）、Streaming（G5 内存/fd） | **已落地**（正反配置都有，见 `tla_check.py`） |
+| `scripts/tla_check.py` | 跑 TLC 并核对每份配置的期望（防模型空转） | **已落地**（7 份配置） |
 | `Makefile` | 统一入口；本仓库当前没有 Makefile | 未做（入口见 §2.6） |
 | `.agents/skills/formal-spec-review/` | 新增（D11） | 未做 |
 

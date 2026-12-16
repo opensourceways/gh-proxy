@@ -1,19 +1,16 @@
 # -*- coding: utf-8 -*-
-"""跑 TLA+ 模型检测（TLC）：3 个模型、9 份配置，各带期望。
+"""跑 TLA+ 模型检测（TLC）：2 个模型、7 份配置，各带期望。
 
 模型在 `formal/tla/`，状态机怎么被遍历、活性怎么靠找环判定，见各模块头注释。
 
-模型有三个：
-- 同步版 `GhProxyWorkers.tla`：worker 独占与释放；
-- ASGI 版 `GhProxyAsync.tla`：显式槽位 + 超时 + 断开取消 + 涓流；
-- G5 版 `GhProxyStreaming.tla`：流式转发的内存 / fd 有界。
+模型有两个（都是 ASGI 版；已经没有 worker 概念）：
+- `GhProxyAsync.tla`：显式槽位 + 超时 + 断开取消 + 涓流；
+- `GhProxyStreaming.tla`：流式转发的内存 / fd 有界。
 
 每份配置都配「必须通过」或「必须违反」的期望：
 
 | 模型 | 配置 | 建模的行为 | 期望 |
 |---|---|---|---|
-| Workers | `fair.cfg` | 回源有超时 | 两条性质都成立 |
-| Workers | `nolimit.cfg` | `app/main.py`（无超时） | `WorkerRelease` 必被违反；`AllAnswered` 必须成立 |
 | Async | `async.cfg` | 槽位上限 + 超时 + 取消 | 三条性质都成立 |
 | Async | `stuck.cfg` | 有上限但无超时、不能取消、无低速 | `SlotRelease` 必被违反；`AllAnswered` 必须成立 |
 | Async | `trickle.cfg` | 读超时开，但上游涓流、无速率下限 | `SlotRelease` 必被违反；`AllAnswered` 必须成立 |
@@ -22,8 +19,8 @@
 | Streaming | `streaming.cfg` | G5：每请求最多一个 chunk 缓冲，内存/fd 有界 | 通过 |
 | Streaming | `buffer_all.cfg` | 反控：整体读入内存（BadBuffering） | `Safety` 必被违反 |
 
-`nolimit.cfg` / `stuck.cfg` / `trickle.cfg` 的 `AllAnswered` 必须成立是建模重点：
-真实事故里客户端全都拿到了 504，不是「请求没有结果」，而是 worker / 槽位被永久占住。
+`stuck.cfg` / `trickle.cfg` 的 `AllAnswered` 必须成立是建模重点：
+真实事故里客户端全都拿到了 504，不是「请求没有结果」，而是槽位被永久占住。
 如果 `AllAnswered` 也报违反，说明模型把 504 那层又漏了；如果该违反的性质没被违反，
 说明模型没在检查释放——两种情况都按红处理。
 
@@ -44,14 +41,6 @@ NO_ERROR = "No error has been found"
 
 # (模块, 配置, 必须出现的片段, 不许出现的片段, 说明)
 CASES = (
-    ("GhProxyWorkers.tla", "fair.cfg",
-     (NO_ERROR,),
-     ("was violated", "is violated"),
-     "同步版：回源有超时 → AllAnswered 与 WorkerRelease 都成立"),
-    ("GhProxyWorkers.tla", "nolimit.cfg",
-     ("Temporal property WorkerRelease was violated",),
-     ("AllAnswered was violated", "Invariant Safety is violated"),
-     "同步版：回源无超时 → worker 不释放，但客户端仍都拿到 504"),
     ("GhProxyAsync.tla", "async.cfg",
      (NO_ERROR,),
      ("was violated", "is violated"),

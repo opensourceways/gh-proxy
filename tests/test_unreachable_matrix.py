@@ -4,8 +4,8 @@
 矩阵：2 种失败形态 × 3 条路径 × 2 种 query token × 3 种凭据形态 = 36 组合。
 异常用真实 `requests` 打本地不可达 / 静默端点取得，类型与文本都不造假。
 
-「往后的行为」——上游挂住时 worker 会不会被永久占住——不在这里测，
-那是 `formal/tla/GhProxyWorkers.tla` 的活性性质。
+「往后的行为」——上游挂住时槽位会不会被永久占住——不在这里测，
+那是 `formal/tla/GhProxyAsync.tla` 的活性性质。
 """
 
 # Standard Library

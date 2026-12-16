@@ -1,10 +1,8 @@
 ---- MODULE GhProxyAsync ----
 \* ASGI 版（`app/asgi.py`）的占用模型：请求排队 → 占槽位 → 上游（可能挂住）→ 结束。
 \*
-\* 与同步版模型（GhProxyWorkers）的区别：
-\*   - 同步版的上限是 worker 数（进程独占，一个 worker 一次一个请求）；
-\*   - 异步版没有 worker 概念，上限是**显式槽位** K（GH_PROXY_MAX_INFLIGHT），
-\*     一个协程占一个槽位，挂起时不占线程。
+\* ASGI 版没有 worker 概念：上限是**显式槽位** K（GH_PROXY_MAX_INFLIGHT），
+\* 一个协程占一个槽位，挂起时不占线程。
 \*
 \* 要检查的三件事：
 \*   CapInvariant   同时在途的请求数不超过 K（安全性质）

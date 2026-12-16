@@ -107,7 +107,7 @@ ASGI 的行写 `"file": "app/asgi.py"`。
 |---|---|
 | `pytest` | `pytest tests -q -m 'not integration and not online'`（Flask 兼容层 + ASGI 入口 + 穷举矩阵）、`python scripts/mutation_check.py` |
 | `formal` | `python scripts/formal_check.py`（STALE 覆盖 `app/main.py` / `app/asgi.py`；退出码 0 / 1 / 2 / 3 / 4，见设计 §2.6） |
-| `tla` | 装 JDK 17 与 `tla2tools.jar` 后跑 `python scripts/tla_check.py`（3 个 TLA 模型、9 份配置，正反都有） |
+| `tla` | 装 JDK 17 与 `tla2tools.jar` 后跑 `python scripts/tla_check.py`（2 个 TLA 模型、7 份配置，正反都有） |
 | `container` | `docker build` + `python scripts/container_check.py --image gh-proxy:ci`（C0/C1/C3/C4/C5/C6/C7） |
 | `online` | `pytest tests/test_online.py tests/test_online_asgi.py -q`（只在 PR 与手动触发时跑；Flask + ASGI 各一套） |
 

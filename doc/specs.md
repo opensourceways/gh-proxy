@@ -134,7 +134,7 @@ python scripts/formal_check.py --slots 2000 --read-timeout 60 \
 
 | 编号 | 性质 | 判据 | 现在 |
 |---|---|---|---|
-| S5-01 | 凡被占用的槽位，最终都会释放 | TLA+ 模型检测（`formal/tla/GhProxyAsync.tla`；Flask 版模型见 `GhProxyWorkers.tla`） | 成立（超时 + 速率下限 + 断开取消） |
+| S5-01 | 凡被占用的槽位，最终都会释放 | TLA+ 模型检测（`formal/tla/GhProxyAsync.tla`） | 成立（超时 + 速率下限 + 断开取消） |
 | S5-02 | 每个请求最终都有结果：成功 / 代理失败 / 客户端 504 / 客户端断开 | 同上 | 成立 |
 | S5-03 | 同时在途的代理请求数不超过 K，超限立即 503 | `GH_PROXY_MAX_INFLIGHT`（默认 2000）+ `tests/test_asgi.py` | 成立（K 低于并发数时快速失败） |
 
@@ -147,8 +147,6 @@ python scripts/formal_check.py --slots 2000 --read-timeout 60 \
 
 | 模型 | 配置 | 建模的行为 | 期望 |
 |---|---|---|---|
-| Workers | `fair.cfg` | 同步版：有回源超时 | 两条性质都成立 |
-| Workers | `nolimit.cfg` | 同步版：无回源超时 | `WorkerRelease` 必被违反；`AllAnswered` 必须成立 |
 | Async | `async.cfg` | 槽位上限 + 超时 + 取消 + 速率下限 | `CapInvariant` / `AllAnswered` / `SlotRelease` 都成立 |
 | Async | `stuck.cfg` | 无超时、不能取消、无速率下限 | `SlotRelease` 必被违反；`AllAnswered` 必须成立 |
 | Async | `trickle.cfg` | 读超时开着，但上游涓流、无速率下限 | `SlotRelease` 必被违反；`AllAnswered` 必须成立 |
@@ -386,7 +384,7 @@ N 取配置值（2000），somaxconn 取容器 profile。
 
 ### 条件
 
-请求在 accept 队列里等待 worker。
+请求在 accept 队列里等待槽位。
 
 ### 假设
 
