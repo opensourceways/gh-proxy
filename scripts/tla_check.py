@@ -26,10 +26,14 @@
 
 依赖：JVM（17+）与 `tla2tools.jar`。查找顺序：`JAVA` / `JAVA_HOME/bin/java` / PATH 的 `java`；
 `TLA2TOOLS` / `.tla/tla2tools.jar`。找不到按 config-error 退出 4。
+
+判定除 TLC 文本外，还核对配置实际声明的 `INVARIANT`/`PROPERTY` 与返回码；
+正例删掉性质、把 state-level formula 当 `PROPERTY` 用，都会变红。
 """
 
 # Standard Library
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -38,36 +42,54 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 TLA_DIR = REPO / "formal" / "tla"
 NO_ERROR = "No error has been found"
+STATE_LEVEL_AS_PROPERTY = "is a state-level formula, but it was used as a PROPERTY"
 
-# (模块, 配置, 必须出现的片段, 不许出现的片段, 说明)
+# (模块, 配置, 必须出现的片段, 不许出现的片段, 配置必须声明的项, 是否期望正常退出, 说明)
 CASES = (
     ("GhProxyAsync.tla", "async.cfg",
      (NO_ERROR,),
      ("was violated", "is violated"),
+     ("INVARIANT Safety", "INVARIANT CapInvariant",
+      "PROPERTY AllAnswered", "PROPERTY SlotRelease"),
+     True,
      "ASGI 版：槽位上限 + 超时 + 取消 → 三条性质都成立"),
     ("GhProxyAsync.tla", "stuck.cfg",
      ("Temporal property SlotRelease was violated",),
      ("AllAnswered was violated", "Invariant Safety is violated"),
+     ("INVARIANT Safety", "PROPERTY AllAnswered", "PROPERTY SlotRelease"),
+     False,
      "ASGI 版：无超时、不能取消 → 槽位泄漏，但客户端仍都拿到 504"),
     ("GhProxyAsync.tla", "trickle.cfg",
      ("Temporal property SlotRelease was violated",),
      ("AllAnswered was violated", "Invariant Safety is violated"),
+     ("INVARIANT Safety", "PROPERTY AllAnswered", "PROPERTY SlotRelease"),
+     False,
      "ASGI 版：读超时开着也抓不到涓流（无速率下限）→ 槽位泄漏"),
     ("GhProxyAsync.tla", "trickle_ok.cfg",
      (NO_ERROR,),
      ("was violated", "is violated"),
+     ("INVARIANT Safety", "INVARIANT CapInvariant",
+      "PROPERTY AllAnswered", "PROPERTY SlotRelease"),
+     True,
      "ASGI 版：打开速率下限 → 涓流被中断，槽位归还"),
     ("GhProxyAsync.tla", "nocap.cfg",
      (NO_ERROR,),
      ("was violated", "is violated"),
+     ("INVARIANT Safety", "INVARIANT CapInvariant",
+      "PROPERTY AllAnswered", "PROPERTY SlotRelease"),
+     True,
      "ASGI 版：不设上限 → 通过（CapInvariant 此时没有内容）"),
     ("GhProxyStreaming.tla", "streaming.cfg",
      (NO_ERROR,),
      ("was violated", "is violated"),
+     ("INVARIANT Safety",),
+     True,
      "G5 流式转发：每请求最多一个 chunk 缓冲 → 内存与 fd 有界"),
     ("GhProxyStreaming.tla", "buffer_all.cfg",
      ("Invariant Safety is violated",),
      ("No error has been found",),
+     ("INVARIANT Safety",),
+     False,
      "G5 反控：整体读入内存 → Safety 必被违反"),
 )
 
@@ -75,11 +97,12 @@ CASES = (
 def find_java():
     explicit = os.environ.get("JAVA")
     if explicit and Path(explicit).exists():
-        return explicit
+        return str(Path(explicit).resolve())
     home = os.environ.get("JAVA_HOME")
     if home and (Path(home) / "bin" / "java").exists():
-        return str(Path(home) / "bin" / "java")
-    return shutil.which("java")
+        return str((Path(home) / "bin" / "java").resolve())
+    found = shutil.which("java")
+    return str(Path(found).resolve()) if found else None
 
 
 def find_jar():
@@ -99,6 +122,15 @@ def run_tlc(java, jar, module, config):
     )
 
 
+def config_declarations(path):
+    """配置里实际声明的 INVARIANT/PROPERTY 行（去掉注释与空行）。"""
+    return {
+        line.strip()
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if re.match(r"^(INVARIANT|PROPERTY)\s+", line.strip())
+    }
+
+
 def main() -> int:
     java, jar = find_java(), find_jar()
     if not java:
@@ -109,17 +141,27 @@ def main() -> int:
         return 4
 
     failures = []
-    for module, config, required, forbidden, why in CASES:
+    for module, config, required, forbidden, declarations, expect_ok, why in CASES:
         out = run_tlc(java, jar, module, config)
         text = out.stdout + out.stderr
         missing = [needle for needle in required if needle not in text]
         unexpected = [needle for needle in forbidden if needle in text]
-        if missing or unexpected:
+        if STATE_LEVEL_AS_PROPERTY in text:
+            unexpected.append(STATE_LEVEL_AS_PROPERTY)
+        declared = config_declarations(TLA_DIR / config)
+        missing_decl = [needle for needle in declarations if needle not in declared]
+        wrong_rc = (out.returncode == 0) != expect_ok
+        if missing or unexpected or missing_decl or wrong_rc:
             detail = []
             if missing:
                 detail.append(f"缺少「{'、'.join(missing)}」")
             if unexpected:
                 detail.append(f"不该出现「{'、'.join(unexpected)}」")
+            if missing_decl:
+                detail.append(f"配置缺少「{'、'.join(missing_decl)}」")
+            if wrong_rc:
+                detail.append(f"返回码 {out.returncode}，"
+                              f"期望 {'0' if expect_ok else '非 0'}")
             failures.append(f"{module} + {config}：{'；'.join(detail)}（{why}）\n{text[-1500:]}")
         else:
             print(f"OK  {module} + {config}  {why}")
