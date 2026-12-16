@@ -4,11 +4,16 @@
     python scripts/container_check.py                    # docker build 本仓库 Dockerfile
     python scripts/container_check.py --image <image>    # 用现成镜像（本地验证用）
 
-两条断言：
+断言：
 
 | 编号 | 断言 | 为什么 |
 |---|---|---|
+| C0 | 接口约定（nginx→uvicorn）：透传、query、出站头、Location、403、favicon | 换框架语义不变 |
 | C1 | 上游 404 + 约 5.5KB 响应头必须原样到客户端 | #2478：4k 缓冲下 nginx 吞掉真实状态码；生产用 64k |
+| C3 | 2000 并发：5min 无 502/500/504，10min 全部消化 | 容量与排队 |
+| C4 | 接口约定（直连 uvicorn） | 不经 nginx 的同一套断言 |
+| C5 | 826MB 响应：uvicorn 的 RSS 与 fd 有界（G5/T5） | 不随 body 线性增长 |
+| C6 | 涓流（每 30s 1 字节）：速率下限中断并归还槽位（§4.1/T4） | 读超时抓不到涓流 |
 | C2 | listen 队列满时 nginx 返回 502，日志里有 `connect() ... failed (11)` | 队列满不能变成假透传或挂死 |
 
 容器里跑的是本仓库镜像（默认现构建），覆盖项与生产一致：
@@ -43,7 +48,10 @@ PROD_ENV = {
 CPU_LIMIT = "2"      # 与生产 Pod 的 CPU limit 一致
 TOLERANCE = 0.15     # 实测排空时间与模型预测的允许偏差
 BURST = 2000
-ORIGIN_DELAY = 8     # 假上游每个请求耗时（秒）；N=2000/W=32 下上界是 600/63≈9.5s，见 doc/specs.md
+ORIGIN_DELAY = 8     # 假上游每个请求耗时（秒）
+BIG_BYTES = 826 * 1024 * 1024   # G5 大响应体：826MB 级
+TRICKLE_INTERVAL = 30           # §4.1 涓流：每 30s 1 字节（读超时 300s 不会触发）
+TRICKLE_LENGTH = 1000000
 NO_ERROR_WINDOW = 300
 CONSUME_WINDOW = 600
 CLIENT_TIMEOUT = 660  # 比 10 分钟窗口略长：超时即视为没消化完
@@ -104,7 +112,7 @@ def broken_fixtures(kind: str, workdir: Path) -> Path:
     main_conf = target / "nginx.main.conf"
     if kind == "read_timeout":
         conf.write_text(conf.read_text(encoding="utf-8")
-                        .replace("proxy_read_timeout 600s;", "proxy_read_timeout 60s;"),
+                        .replace("proxy_read_timeout 600s;", "proxy_read_timeout 5s;"),
                         encoding="utf-8")
     return target
 
@@ -121,7 +129,10 @@ def start_container(image: str, certs: Path, logs: Path, fixtures: Path = FIXTUR
             # 生产 Pod 的 CPU limit 是 2；容器同样限流，避免在 20 核宿主上测出假通过
             "--cpus", CPU_LIMIT,
             "-e", "REQUESTS_CA_BUNDLE=/certs/ca.pem",
-            "-e", f"ORIGIN_DELAY={ORIGIN_DELAY}"]
+            "-e", f"ORIGIN_DELAY={ORIGIN_DELAY}",
+            "-e", f"ORIGIN_BIG_BYTES={BIG_BYTES}",
+            "-e", f"TRICKLE_INTERVAL={TRICKLE_INTERVAL}",
+            "-e", f"TRICKLE_LENGTH={TRICKLE_LENGTH}"]
     for key, value in PROD_ENV.items():
         cmd += ["-e", f"{key}={value}"]
     cmd += [image, "sh", "-c", START_CMD]
@@ -252,7 +263,77 @@ def check_c4():
         return check_c0(base="http://127.0.0.1:8081")
     finally:
         run(["docker", "exec", NAME, "sh", "-c",
-             "pkill -f 'uvicorn app.asgi' || true"], timeout=60)
+             "pkill -f 'uvicorn asgi:app --host 127.0.0.1 --port 8081' || true"], timeout=60)
+
+
+def check_c5():
+    """T5 / G5：826MB 级响应下，uvicorn 的 RSS 与 fd 不随 body 增长。"""
+    result = run(["docker", "exec", NAME, "python3", "/fixtures/memory_probe.py"], timeout=900)
+    if result.returncode != 0:
+        return False, f"memory_probe 失败：{result.stderr.strip()[:300]}"
+    try:
+        data = json.loads(result.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return False, f"memory_probe 输出不是 JSON：{result.stdout[:200]}"
+    problems = []
+    if data.get("error"):
+        problems.append(f"大响应请求失败：{data['error']}")
+    if data.get("status") != 200:
+        problems.append(f"大响应状态码 {data.get('status')}")
+    if data.get("bytes") != BIG_BYTES:
+        problems.append(f"只收到 {data.get('bytes')} 字节，期望 {BIG_BYTES}")
+    rss_delta = data.get("peak_rss_kb", 0) - data.get("baseline_rss_kb", 0)
+    if rss_delta > 128 * 1024:
+        problems.append(f"RSS 增量 {rss_delta / 1024:.1f}MB > 128MB（body {BIG_BYTES / 1024 / 1024:.0f}MB）")
+    fd_delta = data.get("peak_fd", 0) - data.get("baseline_fd", 0)
+    if fd_delta > 64:
+        problems.append(f"fd 增量 {fd_delta} > 64")
+    detail = (f"{BIG_BYTES / 1024 / 1024:.0f}MB 响应，{data.get('elapsed')}s；"
+              f"RSS {data.get('baseline_rss_kb', 0) / 1024:.1f}→{data.get('peak_rss_kb', 0) / 1024:.1f}MB；"
+              f"fd {data.get('baseline_fd')}→{data.get('peak_fd')}")
+    return not problems, detail + ("；问题：" + "；".join(problems) if problems else "")
+
+
+def check_c6():
+    """T4 / §4.1：上游涓流（每 30s 1 字节），读超时抓不到，必须靠速率下限中断。"""
+    script = (
+        "import json,time,urllib.request\n"
+        "url='http://127.0.0.1:80/github.com/octocat/Hello-World/archive/trickle'\n"
+        "out={}\n"
+        "t0=time.monotonic()\n"
+        "try:\n"
+        "    r=urllib.request.urlopen(url,timeout=180)\n"
+        "    out['status']=r.getcode()\n"
+        "    try:\n"
+        "        data=r.read(); out['bytes']=len(data); out['error']=None\n"
+        "    except Exception as e:\n"
+        "        out['bytes']=0; out['error']=type(e).__name__\n"
+        "except Exception as e:\n"
+        "    out['status']=None; out['bytes']=0; out['error']=type(e).__name__\n"
+        "out['elapsed']=time.monotonic()-t0\n"
+        "t1=time.monotonic()\n"
+        "try:\n"
+        "    u=urllib.request.urlopen('http://127.0.0.1:80/',timeout=10)\n"
+        "    out['probe']=u.getcode()\n"
+        "except Exception as e:\n"
+        "    out['probe']=type(e).__name__\n"
+        "out['probe_elapsed']=time.monotonic()-t1\n"
+        "print(json.dumps(out))\n"
+    )
+    result = exec_in_container(script, timeout=180)
+    if result.returncode != 0:
+        return False, f"涓流请求失败：{result.stderr.strip()[:200]}"
+    data = json.loads(result.stdout.strip())
+    problems = []
+    elapsed = data.get("elapsed", 999)
+    if elapsed > 120:
+        problems.append(f"涓流请求 {elapsed:.1f}s 才结束，超过 120s")
+    if data.get("probe") != 200:
+        problems.append(f"中断后后续请求失败：{data.get('probe')}")
+    detail = (f"涓流 {elapsed:.1f}s 被中断（error={data.get('error')}，status={data.get('status')}），"
+              f"后续请求 {data.get('probe')} 耗时 {data.get('probe_elapsed', 0):.2f}s")
+    return not problems, detail + ("；问题：" + "；".join(problems) if problems else "")
+
 
 def check_c1():
     """上游 404 + 大响应头 → 客户端必须拿到 404。"""
@@ -370,9 +451,11 @@ def main() -> int:
         if not wait_ready():
             return 1
         failures = []
-        for name, check in (("C0 接口约定（nginx → uWSGI → Flask）", check_c0),
-                            ("C4 接口约定（uvicorn → Starlette → httpx）", check_c4),
+        for name, check in (("C0 接口约定（nginx → uvicorn）", check_c0),
+                            ("C4 接口约定（直连 uvicorn）", check_c4),
                             ("C1 大响应头不吞状态码", check_c1),
+                            ("C5 826MB 响应：RSS 与 fd 不随 body 增长（G5/T5）", check_c5),
+                            ("C6 涓流：速率下限中断并归还槽位（§4.1/T4）", check_c6),
                             (f"C3 {BURST} 并发：5min 无 502/500/504，10min 全部消化", check_c3)):
             ok, detail = check()
             print(f"  {'OK ' if ok else 'FAIL'} {name}：{detail}")

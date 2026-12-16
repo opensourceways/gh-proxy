@@ -8,7 +8,11 @@
 - `raw.githubusercontent.com`：读完请求后永不响应，占住 uWSGI worker，
   用来把 listen 队列打满；
 - 路径里含 `echo`：回显收到的 path 与 Host / X-Client-Probe，供接口断言检查上游收到了什么；
-- 路径里含 `redirect`：回 302 指回 github.com，供接口断言检查 Location 改写。
+- 路径里含 `redirect`：回 302 指回 github.com，供接口断言检查 Location 改写；
+- 路径里含 `trickle`：先发头，再每 `TRICKLE_INTERVAL` 秒发 1 字节（默认 30s），
+  用来验 §4.1 的速率下限（读超时抓不到这种涓流）；
+- 路径里含 `big`：按 `ORIGIN_BIG_BYTES`（默认 826MB）流式发大响应，
+  用来验 G5 内存与 fd 不随 body 大小增长。
 
 只依赖标准库；证书由 scripts/container_check.py 生成并挂到 /certs。
 """
@@ -22,6 +26,9 @@ import time
 
 BIG_COOKIE = "x" * 4000
 DELAY = float(os.environ.get("ORIGIN_DELAY", "15"))
+TRICKLE_INTERVAL = float(os.environ.get("TRICKLE_INTERVAL", "30"))
+TRICKLE_LENGTH = int(os.environ.get("TRICKLE_LENGTH", "1000000"))
+BIG_BYTES = int(os.environ.get("ORIGIN_BIG_BYTES", str(826 * 1024 * 1024)))
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -56,6 +63,39 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+            return
+
+        if "trickle" in self.path:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(TRICKLE_LENGTH))
+            self.end_headers()
+            sent = 0
+            try:
+                while sent < TRICKLE_LENGTH:
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+                    sent += 1
+                    time.sleep(TRICKLE_INTERVAL)
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            return
+
+        if "big" in self.path:
+            chunk = b"x" * (1024 * 1024)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(BIG_BYTES))
+            self.end_headers()
+            sent = 0
+            try:
+                while sent < BIG_BYTES:
+                    n = min(len(chunk), BIG_BYTES - sent)
+                    self.wfile.write(chunk[:n])
+                    sent += n
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                return
             return
 
         if "echo" in self.path:

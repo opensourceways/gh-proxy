@@ -199,7 +199,19 @@
 - 场景模型与测试骨架：[gh-proxy#1](https://github.com/opensourceways/gh-proxy/pull/1)（C7 并发与 worker 饱和）
 - 部署侧：[ascend-ci-deployment#2463](https://github.com/opensourceways/ascend-ci-deployment/issues/2463)（单副本排队）、[#2478](https://github.com/opensourceways/ascend-ci-deployment/issues/2478)（大响应头 502）、[#2476](https://github.com/opensourceways/ascend-ci-deployment/issues/2476)（hk-001 承载位）、[#3182](https://github.com/opensourceways/ascend-ci-deployment/pull/3182)（容量恢复）
 
-### 11.1 ASGI 第一版（方案 C：Starlette + httpx）
+## 11. 落地进度
+
+| 步骤 | 状态 | 位置 |
+|---|---|---|
+| 1. 回源超时 + 关流 | 已实现（ASGI 版；连接 30s / 读 300s，`GH_PROXY_CONNECT_TIMEOUT` / `GH_PROXY_READ_TIMEOUT`） | `app/asgi.py` |
+| 2. 显式并发上限（超限 503） | 已实现（K 默认 2000；`GH_PROXY_MAX_INFLIGHT`） | `app/asgi.py` |
+| 3. 客户端断开 → 取消上游 | 已实现（流式生成器 finally 关上游并归还槽位） | `app/asgi.py` |
+| 4. §4.1 速率下限 / 总时长上限 | 已实现：低速默认 1MiB/s 持续 60s（`GH_PROXY_LOW_SPEED_LIMIT` / `GH_PROXY_LOW_SPEED_TIME`）；总时长上限默认关闭（`GH_PROXY_MAX_DURATION=0`，设计不建议单一总时长） | `app/asgi.py` |
+| 仓库容器链路切换 | 已实现：nginx `proxy_pass` → uvicorn（`start.sh` / `Dockerfile` / `entrypoint.sh`） | 本仓库 |
+| 容器级验收 T4/T5 | 已实现：C5（826MB 响应 RSS/fd）与 C6（涓流 60s 被中断） | `scripts/container_check.py`、`tests/integration/` |
+| 部署侧 | 未做：`ascend-ci-deployment` 的 nginx.conf 与 server-deployment 仍是 `uwsgi_pass` / `UWSGI_*` | 另一仓库 |
+
+### 11.1 ASGI 实现（方案 C：Starlette + httpx）
 
 `app/asgi.py`：
 
@@ -208,7 +220,9 @@
 - 连接/读超时用 `httpx.Timeout`；并发上限用非阻塞计数（`_Cap`），超限 503 + `Retry-After`；
 - 流式转发 `aiter_raw()`，生成器的 `finally` 关上游并归还槽位——客户端断开时生成器被取消，
   也会走到这里，这就是 §4.3 的取消；
-- `tests/test_asgi.py` 十条用例覆盖同一批行为。
+- 低速检测按窗口算：每 `LOW_SPEED_TIME` 秒结算一次窗口吞吐，低于 `LOW_SPEED_LIMIT` 就中断
+  （读超时抓不到涓流）；总时长上限默认关闭；
+- `tests/test_asgi.py` 16 条用例 + `tests/test_asgi_matrix.py` 5 条矩阵用例覆盖同一批行为。
 
-**还没接进部署**：生产仍是 Flask + uWSGI。要切换得改 `Dockerfile`（uvicorn 入口）、
-`entrypoint` / supervisord、以及部署侧 nginx 的 `uwsgi_pass` → `proxy_pass`。
+**部署侧仍是旧拓扑**：本仓库已切到 ASGI，但 `ascend-ci-deployment` 的 nginx.conf 与
+server-deployment 还没改成 `proxy_pass` / uvicorn；生产实际运行仍是 Flask + uWSGI，直到那边切换。

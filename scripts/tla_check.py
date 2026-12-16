@@ -12,7 +12,9 @@
 | Workers | `fair.cfg` | 回源有超时 | 两条性质都成立 |
 | Workers | `nolimit.cfg` | `app/main.py`（无超时） | `WorkerRelease` 必被违反；`AllAnswered` 必须成立 |
 | Async | `async.cfg` | 槽位上限 + 超时 + 取消 | 三条性质都成立 |
-| Async | `stuck.cfg` | 有上限但无超时、不能取消 | `SlotRelease` 必被违反；`AllAnswered` 必须成立 |
+| Async | `stuck.cfg` | 有上限但无超时、不能取消、无低速 | `SlotRelease` 必被违反；`AllAnswered` 必须成立 |
+| Async | `trickle.cfg` | 读超时开，但上游涓流、无速率下限 | `SlotRelease` 必被违反；`AllAnswered` 必须成立 |
+| Async | `trickle_ok.cfg` | 同上但打开速率下限 | 通过 |
 | Async | `nocap.cfg` | 不设上限 | 通过（`CapInvariant` 在不设上限时没有内容） |
 
 第二份的 `AllAnswered` 必须成立是这次建模的重点：真实事故里客户端全都拿到了 504，
@@ -53,6 +55,14 @@ CASES = (
      ("Temporal property SlotRelease was violated",),
      ("AllAnswered was violated", "Invariant Safety is violated"),
      "ASGI 版：无超时、不能取消 → 槽位泄漏，但客户端仍都拿到 504"),
+    ("GhProxyAsync.tla", "trickle.cfg",
+     ("Temporal property SlotRelease was violated",),
+     ("AllAnswered was violated", "Invariant Safety is violated"),
+     "ASGI 版：读超时开着也抓不到涓流（无速率下限）→ 槽位泄漏"),
+    ("GhProxyAsync.tla", "trickle_ok.cfg",
+     (NO_ERROR,),
+     ("was violated", "is violated"),
+     "ASGI 版：打开速率下限 → 涓流被中断，槽位归还"),
     ("GhProxyAsync.tla", "nocap.cfg",
      (NO_ERROR,),
      ("was violated", "is violated"),

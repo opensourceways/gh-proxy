@@ -13,10 +13,10 @@
 核对本文件的 `## <编号>` 顺序与 `formal/spec.py` 实现的顺序一致，然后按各族的界限枚举；
 结论由脚本打印进 CI 日志与 job summary，**不写回本文件**（设计 D4 已定：本文件只放声明式输入）。
 
-**已知缺口**：STALE 只覆盖被建模文件 `app/main.py`。部署容量族读的
-`tests/integration/nginx.prod.conf` 与 `scripts/container_check.py` 常量没有 blob——值漂移不会
-被发现（`formal/capacity.py` 直接读这些常量，不复制）；真正的风险是**架构漂移**
-（例如重写时把 uWSGI 换成 ASGI 服务器，排队公式不再匹配运行时），那要靠人复审。
+**已知缺口**：STALE 只覆盖 `app/main.py` 的 blob；ASGI 实现 `app/asgi.py`、
+`tests/integration/nginx.prod.conf` 与 `scripts/container_check.py` 的常量没有 blob——值漂移不会
+被发现。真正的风险是**架构漂移**（uWSGI → ASGI 已发生，公式里的槽位 K 与 nginx
+连接限制要人复审）。
 
 ---
 
@@ -28,7 +28,7 @@
 | **S2 白名单、证书校验、凭据不外泄** | 同名 | 9 | 白名单与证书守得住；凭据的响应体 / 响应头 / stderr 有判据，nginx 访问日志没有 |
 | **S3 突发容量（2000 并发）** | 2000 个同时到达，300s 内无 502/500/504，600s 内全部完成 | 3 | 容器里成立（K=2000 → 1 批 × 8s ≈ 8s；闭式解由 Z3 复核） |
 | **S4 持续 10 QPS** | 持续 10 QPS 不出 502/500/504 | 0 | **守不住**：没有任何性质 |
-| **S5 上游占用有上界** | 上游挂住时 worker 不会被永久占住 | 2 | **S5-01 模型被违反**：当前实现没有回源超时（backlog#3376）；S5-02 成立 |
+| **S5 上游占用有上界** | 上游挂住或涓流时槽位不会被永久占住 | 3 | S5-01 / S5-02 / S5-03 在 ASGI 模型里都成立（超时 + 低速 + 槽位上限） |
 
 ## S1 代理语义与等价性（重写后必须原样保住）
 
@@ -91,22 +91,24 @@
 | 容器判定用：K=2000、`proxy_read_timeout` 600s、backlog 2048 | 1 | `1×T ≤ 600 ⟺ T ≤ 600` | 无（无排队） | 成立（T=8 时排空 8s） |
 | 生产默认：K=2000、`proxy_read_timeout` 60s（nginx 默认） | 1 | `1×T ≤ 60 ⟺ T ≤ 60` | 无（无排队） | 成立（上游 8s ≪ 60s）；仍需 `somaxconn ≥ 2048` |
 
-也就是：验收用的「2000 并发、上游 8 秒、600 秒内排完」只在 **32 个 worker** 下成立；
-生产常态 16 个 worker 时，上界只有 4 秒。这还没算 nginx 的 `worker_connections 1024`
-（2000 个客户端在 nginx 层就放不下）与 `somaxconn 128`（backlog 被截断）。
+也就是：验收用的「2000 并发、上游 8 秒、600 秒内排完」在 **K=2000 槽位**下成立
+（批数 = 1，模型排空 8s；容器实测 2000/2000、22.0s，多出的是建连与调度开销）。
+生产 Pod 实测（2026-12-15）仍有多处限制：`somaxconn 128`（backlog 被截断）、
+`worker_connections 1024`（2000 客户端 + 2000 上游放不下）、nginx 默认读超时 60s、
+`worker_processes 1`；这些要在部署侧抬。
 
-单组配置可以用 CLI 直接判：
+单组配置可以用 CLI 直接判（`--slots` 也可写 `--workers`）：
 
 ```bash
-python scripts/formal_check.py --workers 16 --read-timeout 600 \
-    --somaxconn 4096 --listen 2048 --connections 8192 --upstream 8
-# → S3 判定：不成立（上游 8s 时 125×8=1000s > 600s）；把 --upstream 换成 4 就成立
+python scripts/formal_check.py --slots 2000 --read-timeout 60 \
+    --somaxconn 128 --listen 511 --connections 1024 --upstream 8
+# → S3 判定：不成立（backlog 128 < 2000；连接数 1024 < 2×2000）
 ```
 
-**缺什么**：模型没算 nginx 的 `worker_connections` / `worker_rlimit_nofile`；
-生产 Pod 实测（2026-12-15）`worker_processes 1`、`worker_connections 1024`、`somaxconn 128`——
-**2000 并发在生产有四处放不下**（nginx 连接数、listen backlog、worker 数、60s 读超时），
-要成立这四处都得改。活性（worker 会不会被永久占住）不在本族，见 S5。
+**缺什么**：模型没算 nginx 的 `worker_rlimit_nofile`；生产 Pod 实测（2026-12-15）
+`worker_processes 1`、`worker_connections 1024`、`somaxconn 128`——
+**2000 并发在生产有多处放不下**（nginx 连接数、listen backlog、60s 读超时），
+要成立都得改。活性（槽位会不会被永久占住）不在本族，见 S5。
 
 ## S4 持续 10 QPS
 
@@ -118,45 +120,49 @@ python scripts/formal_check.py --workers 16 --read-timeout 600 \
 
 | 编号 | 性质 | 判据 | 现在 |
 |---|---|---|---|
-| S5-01 | 凡被占用的 worker，最终都会释放（`(r ∈ inFlight) ~> (r ∉ inFlight)`） | TLA+ 模型检测（`formal/tla/GhProxyWorkers.tla`） | **不成立**（当前实现无回源超时） |
-| S5-02 | 每个请求最终都有结果：成功 / 代理失败 / 客户端 504 | 同上 | 成立 |
+| S5-01 | 凡被占用的槽位，最终都会释放 | TLA+ 模型检测（`formal/tla/GhProxyAsync.tla`；Flask 版模型见 `GhProxyWorkers.tla`） | 成立（超时 + 速率下限 + 断开取消） |
+| S5-02 | 每个请求最终都有结果：成功 / 代理失败 / 客户端 504 / 客户端断开 | 同上 | 成立 |
+| S5-03 | 同时在途的代理请求数不超过 K，超限立即 503 | `GH_PROXY_MAX_INFLIGHT`（默认 2000）+ `tests/test_asgi.py` | 成立（K 低于并发数时快速失败） |
 
-两条分开写是因为真实事故的形态是：**客户端全都拿到 504，worker 却全卡死**。
-只写「请求最终有结果」会漏掉事故（nginx 的 60s 会替它满足）；只写「worker 释放」又说不清
+两条活性分开写是因为真实事故的形态是：**客户端全都拿到 504，槽位却全卡死**。
+只写「请求最终有结果」会漏掉事故（nginx 的 60s 会替它满足）；只写「槽位释放」又说不清
 客户端到底怎么了。所以模型里同时建了 nginx 60s 那一层（`ClientTimeout` 动作：客户端 504、
-worker 不释放）。
+槽位不释放），以及涓流层（`SlowFlow`：上游有字节但极慢，读超时抓不到）。
 
-模型检测跑两份配置（`scripts/tla_check.py`），每份都有**必须出现**与**不许出现**的判定：
+模型检测跑 `scripts/tla_check.py`，每份配置都有**必须出现**与**不许出现**的判定：
 
-| 配置 | 建模的行为 | 期望 |
-|---|---|---|
-| `fair.cfg`（有回源超时） | 要实现的代理行为 | S5-01、S5-02 都成立，TLC 报 `No error` |
-| `nolimit.cfg`（无回源超时） | **当前 `app/main.py`** | S5-01 必被违反；**S5-02 必须成立** |
+| 模型 | 配置 | 建模的行为 | 期望 |
+|---|---|---|---|
+| Workers | `fair.cfg` | 同步版：有回源超时 | 两条性质都成立 |
+| Workers | `nolimit.cfg` | 同步版：无回源超时 | `WorkerRelease` 必被违反；`AllAnswered` 必须成立 |
+| Async | `async.cfg` | 槽位上限 + 超时 + 取消 + 速率下限 | `CapInvariant` / `AllAnswered` / `SlotRelease` 都成立 |
+| Async | `stuck.cfg` | 无超时、不能取消、无速率下限 | `SlotRelease` 必被违反；`AllAnswered` 必须成立 |
+| Async | `trickle.cfg` | 读超时开着，但上游涓流、无速率下限 | `SlotRelease` 必被违反；`AllAnswered` 必须成立 |
+| Async | `trickle_ok.cfg` | 同上但打开速率下限 | 通过（涓流被中断） |
+| Async | `nocap.cfg` | 不设上限 | 通过（`CapInvariant` 在不设上限时没有内容） |
 
-第二条的 S5-02 必须成立是重点：如果它也报违反，说明模型又把 504 那层漏了；
-如果 S5-01 没被违反，说明模型没在检查释放。两种情况脚本都判红。
-
-**生产已核实（2026-12-15，`gh-proxy` ns 两个副本）**：
-
-- `/etc/uwsgi/uwsgi.ini` 没有 `threads`，环境变量也没有 `UWSGI_THREADS`；
-  实际进程 17 个 = 1 master + 16 worker（`UWSGI_CHEAPER_INITIAL=16`，上限 `UWSGI_PROCESSES=32`）
-  → **一个 worker 一次只处理一个请求**，模型的核心假设成立；
-- 全仓 `grep read_timeout /etc/nginx/` 无命中 → nginx 用默认 **60s**，与模型的 `ClientTimeout` 一致；
-- `worker_processes 1`、`worker_connections 1024`（见 S3）。
+`trickle.cfg` 与 `trickle_ok.cfg` 是 §4.1 的形式化判据：**读超时是「两次读之间」的窗口，
+每 30s 1 字节永远不会触发；只有速率下限能让槽位归还**。
 
 `S5-01` 的写法有过一次教训：最初写成 `<>(inFlight = {})`，初始状态 `inFlight` 就是空的，
 第一步就成立，永远绿——空真。改成「凡占用过 → 最终不再占用」之后才真的会红。
 
-**缺什么**：`app/main.py` 的回源调用没有超时，所以现在这条性质**不成立**。模型已经把
-事故形态固定下来（backlog#3376）；要转绿得给回源加超时 / 释放路径，那是代码改动，不在本 PR。
+**实现层实测**（`tests/test_asgi.py` + 容器 C5/C6）：低速默认 `1MiB/s` 持续 `60s`
+（`GH_PROXY_LOW_SPEED_LIMIT` / `GH_PROXY_LOW_SPEED_TIME`，对齐 git-cdn 的 lowSpeed 口径）；
+总时长上限默认关闭（`GH_PROXY_MAX_DURATION=0`，设计不建议单一总时长）；C5 量到 826MB 响应下
+RSS 40.1→40.7MB、fd 7→9；C6 涓流 60.1s 被中断、后续请求 200。
+
+**缺什么**：G5 的内存 / fd 不在 TLA 模型里（用容器 C5 实测）；部署侧
+（`ascend-ci-deployment` 的 nginx.conf 与 server-deployment）还没切到 `proxy_pass` / uvicorn。
 
 ---
 
 # 有界穷举矩阵与被建模的性质
 
-**S1 与 S2-09 不是形式化验证**：它们是把真实 `app/main.py` 起起来、在有限输入上穷举的测试，
-放在 `tests/test_passthrough_matrix.py`（5760 + 6 组合）与 `tests/test_unreachable_matrix.py`
-（36 组合），跑在 pytest job。只在枚举到的点上给结论。
+**S1 与 S2-09 不是形式化验证**：它们是把真实实现起起来、在有限输入上穷举的测试，
+放在 `tests/test_passthrough_matrix.py`（5760 + 6 组合）、`tests/test_unreachable_matrix.py`
+（36 组合）与 `tests/test_asgi_matrix.py`（对 ASGI 版的同一批组合），跑在 pytest job。
+只在枚举到的点上给结论。
 
 被形式化方法处理过的只有两处，但分量差很远：
 
@@ -166,12 +172,12 @@ worker 不释放）。
 - **S5 的活性**（TLA+ 模型检测）：无限多种交错顺序里找环，枚举与闭式解都给不出结论，
   这才是真正需要形式化方法的地方。
 下面 S1/S2 的四段保留为矩阵的规格说明，标题是 `###`——不会被当成被建模的性质。
-S1 与 S2-09 是**直接打在真实 `app/main.py` 上的有界穷举**（`formal/runtime.py` 起真实服务），
-不是抽象模型；只有部署容量族是解析模型（排队算术）。
+S1 与 S2-09 是**直接打在真实实现上的有界穷举**：`tests/test_passthrough_matrix.py`（Flask 版 `app/main.py`）
+与 `tests/test_asgi_matrix.py`（ASGI 版 `app/asgi.py`），不是抽象模型；只有部署容量族是解析模型（排队算术）。
 
 ## 透传族共用设定（S1-01 … S1-04）
 
-- 模型：`formal/passthrough.py`
+- 测试（不是模型）：`tests/test_passthrough_matrix.py`（Flask）/ `tests/test_asgi_matrix.py`（ASGI）
 - 被建模文件：`app/main.py`
 - blob：`b8f215e487f2bceef96158725a4dda62d776680c`
 - 界限：上游状态码 ∈ {200, 206, 301, 302, 401, 403, 404, 500, 502}（9 种）
@@ -192,8 +198,8 @@ S1 与 S2-09 是**直接打在真实 `app/main.py` 上的有界穷举**（`forma
   - **多值响应头（如两个 `Set-Cookie`）不在界限内**：`requests` 的响应头模型本身会合并多值，
     要测它得绕过 `requests` 的响应对象；
   - **上游不可达时本族不适用**：没有上游响应就无从透传，这条路径由 S2-09 看护；
-  - 部署层（nginx/uWSGI）的队列与缓冲不在本族，由 S3 与 `tests/integration/ACCEPTANCE.md` 看护。
-- 时限：单次枚举 120 秒（`--deadline` 可改）。
+  - 部署层（nginx → uvicorn）的队列与缓冲不在本族，由 S3 与 `tests/integration/ACCEPTANCE.md` 看护。
+
 
 ### S1-01 出站请求头等于客户端请求头去掉 `Host`
 
@@ -280,8 +286,8 @@ S1 与 S2-09 是**直接打在真实 `app/main.py` 上的有界穷举**（`forma
 「连接满 / 连不上」在应用层的形态是**没有上游响应**。这一族专门看护这条路径——
 否则"连不上"会被实现成某种假透传。
 
-- 模型：`formal/unreachable.py`（异常用真实 `requests` 打本地不可达 / 静默端点取得，
-  类型与文本都不造假）
+- 测试（不是模型）：`tests/test_unreachable_matrix.py`（异常用真实 `requests` 打本地不可达 /
+  静默端点取得，类型与文本都不造假）
 - 界限：失败形态 ∈ {`ConnectionError`（连接被拒）, `ReadTimeout`（上游静默）}
   × 请求路径 ∈ {archive, raw, info/refs}（3）× query 是否带 token ∈ {否, 是}（2）
   × 凭据形态 ∈ {无, `Authorization: Bearer`, `Authorization: Basic`}（3）
@@ -331,8 +337,8 @@ spec 变成**配置上的可判定断言**，并枚举上游耗时给出容量�
 - `somaxconn` / `listen backlog` 钉成显式值，**不读宿主机 `/proc`**（CI 结论不能因为 runner 镜像换默认
   sysctl 而变红变绿）：容器 profile = 4096（判定用），生产 profile = 128（只打印）；
   环境变量 `SOMAXCONN` 可覆盖容器 profile 做临时评估
-- 假设：worker 全被占满时按批处理，每批 W 个请求同时进行，批数 = `ceil(N/W)`；
-  忽略 worker 扩缩容的过渡时间与响应体传输时间
+- 假设：并发超过槽位 K 时按批处理，每批 K 个请求同时进行，批数 = `ceil(N/K)`；
+  忽略建连与调度开销（容器实测 C3 22.0s vs 模型 8s，见 ACCEPTANCE.md）
 - 界限：上游单请求耗时 **T ≥ 0 全量**（闭式解给出上界，`formal/proof.py` 用 Z3 对 ∀T 量化复核），
   不再枚举 1..30——枚举只是抽样，证明才覆盖任意大的 T
 - 可宣布的容量边界由 `formal_check.py` 打印（批数、最大排队等待、排空、Z3 证出的上界、
@@ -354,7 +360,7 @@ N 取配置值（2000），somaxconn 取容器 profile。
 
 ### 断言
 
-`min(UWSGI_LISTEN, somaxconn) ≥ N`。内核会按 `somaxconn` 静默截断 backlog，
+`min(nginx listen backlog, somaxconn) ≥ N`。内核会按 `somaxconn` 静默截断 backlog，
 截断后队列满 → nginx `connect()` EAGAIN → 502。
 
 ## S3-02 排队期间不 504
@@ -373,7 +379,7 @@ T ∈ {1, …, 30} 秒。
 
 ### 断言
 
-`uwsgi_read_timeout ≥ ceil(N/W) × T`（最大排队等待）。
+`proxy_read_timeout ≥ ceil(N/K) × T`（最大排队等待）。
 
 ## S3-03 全部消化
 
@@ -387,7 +393,7 @@ T ∈ {1, …, 30} 秒。
 
 ### 界限
 
-T ∈ {1, …, 30} 秒。
+T ≥ 0 全量（Z3 量化）。
 
 ### 断言
 
@@ -396,11 +402,12 @@ T ∈ {1, …, 30} 秒。
 `c` **不是常数**，它随响应大小与客户端读速变化，所以模型把它当成一个只知上界的量，
 和 T 一起做全量量化。可宣布的结论是：
 
-> 只要每请求开销 `c ≤ 11/21 ≈ 0.524` 秒，上游耗时 9 秒仍能在 600 秒内排空；
-> 而上游 10 秒时，无论 c 多小都排不完。
+> K=2000 时批数 = 1：`T + c ≤ 600` 秒；上游 8 秒、实测开销 0.3 秒仍很宽裕。
+> K=256 时批数 = 8：`8×(T + c) ≤ 600`，上游 8 秒要求 c ≤ 67 秒；c 实测 0.3 秒。
 
 复核（Z3，`formal/proof.py`）：三条量词命题，`unsat` 才算复核通过，`unknown` 按无结论处理
-（退出 3）。实测每请求开销 ≈ 0.306s（523.3s / 63 批 − 8s），在 0.524s 预算内。
+（退出 3）。实测开销以 `MEASURED_DRAIN_SECONDS` 记录；切到 ASGI 后该值置空，
+待容器 C3 实测 22.0s、批数 1 时再校准（模型里这一项是「无排队下界」）。
 
 ---
 

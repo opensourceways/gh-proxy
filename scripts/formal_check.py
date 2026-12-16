@@ -1,14 +1,16 @@
 # -*- coding: utf-8 -*-
 """形式化检查入口：读规约 → STALE → 跑容量模型与 Z3 证明 → 退出码。
 
-    python scripts/formal_check.py                  # 跑全部 8 条性质
-    python scripts/formal_check.py --deadline 30    # 改单次枚举时限
+    python scripts/formal_check.py                  # 容量三条 + Z3 定理
+    python scripts/formal_check.py --slots 2000 --read-timeout 60 --somaxconn 128
 
 规约在 `doc/specs.md`（声明式输入），模型在 `formal/`：
 
-- `formal/passthrough.py`：透传族，9 状态码 × 64 头子集 × 5 种 body = 5760 组合，另加 6 个客户端变体；
-- `formal/unreachable.py`：上游不可达族，2 × 3 × 2 × 3 = 36 组合；
-- `formal/capacity.py`：C 部署容量模型，排队算术。
+- `formal/capacity.py`：部署容量模型（槽位 K、proxy_read_timeout、backlog、连接数）；
+- `formal/proof.py`：容量上界的 Z3 复核（∀T、∀c）。
+
+透传矩阵与上游不可达矩阵在 `tests/`（pytest job），不是形式化验证；
+ASGI 占用/活动性的模型检测在 `formal/tla/`（tla job）。
 
 结论与退出码（设计 D4）：
 
@@ -39,10 +41,11 @@ from formal.spec import Result  # noqa: E402
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--workers", type=int, help="单独判定一组配置：worker 数")
-    parser.add_argument("--read-timeout", type=int, help="uwsgi_read_timeout（秒）")
+    parser.add_argument("--slots", "--workers", dest="slots", type=int,
+                        help="单独判定一组配置：并发槽位 K（GH_PROXY_MAX_INFLIGHT）")
+    parser.add_argument("--read-timeout", type=int, help="proxy_read_timeout（秒）")
     parser.add_argument("--somaxconn", type=int, help="net.core.somaxconn")
-    parser.add_argument("--listen", type=int, help="uwsgi listen backlog")
+    parser.add_argument("--listen", type=int, help="nginx listen backlog")
     parser.add_argument("--connections", type=int, help="nginx 可用连接总数")
     parser.add_argument("--upstream", type=int, help="上游单请求耗时（秒），默认取 fixture 的 8")
     args = parser.parse_args()
@@ -57,12 +60,12 @@ def main() -> int:
     if current != recorded:
         print(f"FORMAL_RESULT: stale（{modeled} 的 blob 变了："
               f"规约记 {recorded[:12]}，当前 {current[:12]}）")
-        print("模型没跟上代码：复审这 5 条性质后更新 doc/specs.md 的 blob 行。")
+        print("模型没跟上代码：复审容量三条性质后更新 doc/specs.md 的 blob 行。")
         return 2
 
-    if args.workers:
+    if args.slots:
         cfg = capacity.deployment_config(
-            somaxconn=args.somaxconn, workers=args.workers,
+            somaxconn=args.somaxconn, slots=args.slots,
             read_timeout=args.read_timeout, listen=args.listen,
             connections=args.connections)
         if args.upstream:

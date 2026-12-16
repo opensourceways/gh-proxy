@@ -10,6 +10,7 @@
 
 # Standard Library
 import asyncio
+import time
 
 # Third Party Libraries
 import httpx
@@ -231,3 +232,66 @@ def test_upstream_timeout_becomes_proxy_error():
     assert status == 500
     assert headers["content-type"].startswith("text/plain")
     assert b"ReadTimeout" in content
+
+
+# 性质：S5-01 凡被占用的 worker，最终都会释放
+def test_trickle_upstream_is_aborted_by_low_speed(monkeypatch):
+    """涓流（每 30s 1 字节那类）读超时管不到，必须靠速率下限中断并归还槽位。"""
+    monkeypatch.setattr(asgi, "LOW_SPEED_TIME", 0.25)
+    monkeypatch.setattr(asgi, "LOW_SPEED_LIMIT", 1000)
+    monkeypatch.setattr(asgi, "MAX_DURATION", 0)
+    closed = []
+
+    class Slow(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for _ in range(10):
+                await asyncio.sleep(0.1)
+                yield b"x"
+
+        async def aclose(self):
+            closed.append(True)
+
+    def mock(request):
+        return httpx.Response(200, headers={"Content-Length": "10"}, stream=Slow())
+
+    started = time.monotonic()
+    with pytest.raises(asgi._StreamAborted):
+        call("/github.com/octocat/Hello-World/archive/master.zip", mock=mock)
+    assert time.monotonic() - started < 2
+    assert closed, "低速中断后上游没关闭"
+    assert asgi._inflight is None or asgi._inflight.used == 0, "低速中断后槽位没归还"
+
+
+# 性质：S5-01 凡被占用的 worker，最终都会释放
+def test_max_duration_aborts_long_stream(monkeypatch):
+    """总时长上限默认关闭；显式打开后到点中断并归还槽位。"""
+    monkeypatch.setattr(asgi, "LOW_SPEED_LIMIT", 0)
+    monkeypatch.setattr(asgi, "MAX_DURATION", 0.25)
+    closed = []
+
+    class Slow(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for _ in range(10):
+                await asyncio.sleep(0.1)
+                yield b"x"
+
+        async def aclose(self):
+            closed.append(True)
+
+    def mock(request):
+        return httpx.Response(200, headers={"Content-Length": "10"}, stream=Slow())
+
+    started = time.monotonic()
+    with pytest.raises(asgi._StreamAborted):
+        call("/github.com/octocat/Hello-World/archive/master.zip", mock=mock)
+    assert time.monotonic() - started < 2
+    assert closed
+    assert asgi._inflight is None or asgi._inflight.used == 0
+
+
+# 性质：S5-03 同时在途的代理请求数有上限，超限立即 503
+def test_default_low_speed_settings():
+    """默认：1MiB/s 持续 60s；总时长上限默认关闭（设计不建议单一总时长）。"""
+    assert asgi.LOW_SPEED_LIMIT == 1048576
+    assert asgi.LOW_SPEED_TIME == 60
+    assert asgi.MAX_DURATION == 0

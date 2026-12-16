@@ -8,8 +8,9 @@
 - **行为**按 `doc/async_refactor_design.md` 的四条目标实现：三层超时里的连接/读超时、
   显式并发上限（超限 503 + Retry-After）、客户端断开即取消上游、流式转发不缓冲。
 
-还没做的（设计 §4.1 后半）：速率下限 / 总时长上限——大 pack 合法地跑很久，
-一刀切的总时长会误杀正常 clone，留到量过速率分布再定。
+超时三层（设计 §4.1）：连接 / 读 / 速率下限（`GH_PROXY_LOW_SPEED_LIMIT` 字节/秒持续
+`GH_PROXY_LOW_SPEED_TIME` 秒即中断）；总时长上限 `GH_PROXY_MAX_DURATION` 默认关闭——
+设计里明确不建议用单一总时长上限，大 pack 合法地跑很久。
 
 测试缝：`TEST_TRANSPORT` 只给用例注入 httpx.MockTransport 用，生产为 None。
 """
@@ -18,6 +19,7 @@
 import asyncio
 import os
 import sys
+import time
 
 # Third Party Libraries
 import httpx
@@ -36,12 +38,22 @@ except ImportError:  # pragma: no cover - 只在容器内生效
 
 CONNECT_TIMEOUT = float(os.getenv("GH_PROXY_CONNECT_TIMEOUT", "30"))
 READ_TIMEOUT = float(os.getenv("GH_PROXY_READ_TIMEOUT", "300"))
+# 速率下限：低于 LIMIT 字节/秒持续 TIME 秒即中断（对齐 git-cdn 的 git http.lowSpeed*：
+# 合法大 pack 实测 25MB/s，病态流 138~165KB/s；阈值取 1MiB/s 不会误杀正常 clone）
+LOW_SPEED_LIMIT = int(os.getenv("GH_PROXY_LOW_SPEED_LIMIT", "1048576"))
+LOW_SPEED_TIME = float(os.getenv("GH_PROXY_LOW_SPEED_TIME", "60"))
+# 总时长上限默认关闭：设计明确不建议用单一总时长；需要时按 env 显式打开
+MAX_DURATION = float(os.getenv("GH_PROXY_MAX_DURATION", "0"))
 MAX_INFLIGHT = int(os.getenv("GH_PROXY_MAX_INFLIGHT", "2000"))
 CHUNK_SIZE = core.CHUNK_SIZE
 TIMEOUT = httpx.Timeout(READ_TIMEOUT, connect=CONNECT_TIMEOUT)
 
 # 只被用例替换；生产为 None
 TEST_TRANSPORT = None
+
+
+class _StreamAborted(Exception):
+    """流式响应中途主动中断（低速 / 总时长）。"""
 
 class _Cap:
     """非阻塞并发计数：检查与自增之间没有 await，事件循环单线程下是原子的。
@@ -249,8 +261,38 @@ async def handler(request: Request):
                                                       "connection")})
 
     async def body_stream():
+        """逐块转发，同时做低速与总时长检测（设计 §4.1）。
+
+        低速检测按窗口算：每持续 LOW_SPEED_TIME 秒结算一次窗口吞吐，
+        低于 LOW_SPEED_LIMIT 就中断。读超时管不到涓流——每 30s 吐 1 字节时
+        每次读都在 300s 内返回，只有速率下限能杀掉它。
+        中断后客户端拿到的是截断的流（headers 已发出，不能再改状态码），
+        但 finally 会关上游、归还槽位，不会把槽位泄漏。
+        """
+        started = time.monotonic()
+        window_start = started
+        window_bytes = 0
         try:
             async for chunk in upstream.aiter_raw():
+                now = time.monotonic()
+                window_bytes += len(chunk)
+                if LOW_SPEED_LIMIT > 0 and LOW_SPEED_TIME > 0:
+                    elapsed = now - window_start
+                    if elapsed >= LOW_SPEED_TIME:
+                        rate = window_bytes / elapsed
+                        if rate < LOW_SPEED_LIMIT:
+                            sys.stderr.write(
+                                "[gh-proxy] low-speed abort: %.1f B/s over %.1fs "
+                                "(limit %d B/s, %s)\n"
+                                % (rate, elapsed, LOW_SPEED_LIMIT, request.url.path))
+                            raise _StreamAborted("low-speed")
+                        window_start = now
+                        window_bytes = 0
+                if MAX_DURATION > 0 and now - started >= MAX_DURATION:
+                    sys.stderr.write(
+                        "[gh-proxy] max-duration abort: %.1fs (limit %ss, %s)\n"
+                        % (now - started, MAX_DURATION, request.url.path))
+                    raise _StreamAborted("max-duration")
                 yield chunk
         finally:
             await upstream.aclose()
