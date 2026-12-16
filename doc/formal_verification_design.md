@@ -17,7 +17,8 @@
 **本 PR（#7）的范围**：异步化（ASGI）与配套判据。判据现状：
 
 - 有界穷举矩阵 5 条（S1-01…04、S2-09）在 `tests/`（Flask 兼容层与 ASGI 入口各一套），不是形式化验证；
-- 形式化建模：S3-01…03 容量（闭式解 + Z3 复核，`formal/proof.py`）、S5-01/02 活性
+- 形式化建模：S3 容量（S3-01 配置下界 + S3-02/03 闭式解与 Z3 复核，
+  `formal/capacity.py` + `formal/proof.py`）、S5-01/02 活性
   （TLA+，`formal/tla/GhProxyAsync.tla`）、G5 内存/fd
   （`formal/tla/GhProxyStreaming.tla`）；
 - S4-01 持续 200 QPS 由容器 C7 实测；`doc/specs.md` 五条 spec 共 38 条性质；
@@ -240,7 +241,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收 C0–C
 - **38 条性质**（S1 22 + S2 9 + S3 3 + S4 1 + S5 3）；34 条在用例上方有 `# 性质` 标签
   （S1/S2/S5），S3 由形式化模型、S4 由容器 C7 看护；
 - 13 条性质有改坏登记行（每条恰好 1 行）；
-- **被形式化建模**：S3-01…03 用 Z3、S5-01/02 用 TLA+、G5 内存/fd 用抽象 TLA 模型；
+- **被形式化建模**：S3-01 配置下界、S3-02/03 用 Z3、S5-01/02 用 TLA+、G5 内存/fd 用抽象 TLA 模型；
   另有 5 条有**穷举矩阵**（S1-01…04、S2-09，在 `tests/`，不是形式化验证）；
 - 还有：S1-15/S1-16 只属于 Flask 兼容层（`iter_content`）；S4 只有容器 C7 一个判据；
   nginx 访问日志一侧没有判据；S5-03 由 ASGI 用例锁住；部署侧（`ascend-ci-deployment`）
@@ -311,7 +312,8 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收 C0–C
 - **依据**：PR #8 正文写明异步重写会动视图、响应构造与回源客户端，风险是"改完之后悄悄少了
   一条原来成立的行为"；S1-11（上游错误原样透传）有用例但没有改坏行，S1-01 原来只有单点采样。
 - **代价**：模型与 `app/main.py` / `app/asgi.py` 的 blob 绑定，代码一改就 stale。
-  （现在被形式化建模的是 S3-01…03（Z3）、S5-01/02（TLA+）；G5 另有抽象 TLA 模型。）
+  （现在被形式化建模的是 S3 容量（S3-01 下界 + S3-02/03 Z3）、S5-01/02（TLA+）；
+  G5 另有抽象 TLA 模型。）
 - **备选**：先做纯函数 `check_url` 的接受集合（更便宜）。不采纳：它不在重写要动的面上。
 - **我的判断**（标准与第一批由人签；"为什么先做透传"是我提的，依据如上）。
 

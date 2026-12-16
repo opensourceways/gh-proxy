@@ -10,7 +10,7 @@ if [ -f /app/nginx.conf ]; then
     cp /app/nginx.conf /etc/nginx/nginx.conf
 else
     content_server='server {\n'
-    content_server=$content_server"    listen ${USE_LISTEN_PORT};\n"
+    content_server=$content_server"    listen ${USE_LISTEN_PORT} backlog=2048;\n"
     content_server=$content_server'    location / {\n'
     content_server=$content_server'        try_files $uri @app;\n'
     content_server=$content_server'    }\n'

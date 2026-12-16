@@ -5,4 +5,4 @@ set -e
 
 nginx -g 'daemon on;'
 
-exec uvicorn asgi:app --host 127.0.0.1 --port 8000 --workers 1
+exec uvicorn asgi:app --host 127.0.0.1 --port 8000 --workers 1 --backlog 2048

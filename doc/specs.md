@@ -14,8 +14,8 @@
 结论由脚本打印进 CI 日志与 job summary，**不写回本文件**（设计 D4 已定：本文件只放声明式输入）。
 
 **已知缺口**：STALE 只覆盖 `app/main.py` 与 `app/asgi.py` 的 blob；TLA 模型/配置不在 STALE 里。
-部署参数由 `capacity.py` 从 `tests/integration/nginx.prod.conf` 与
-`scripts/container_check.py` 直接读取，不复制后漂移。真正的风险是**架构漂移**
+部署参数由 `capacity.py` 从 `tests/integration/nginx.prod.conf`、
+`start.sh` 与 `scripts/container_check.py` 直接读取，不复制后漂移。真正的风险是**架构漂移**
 （uWSGI → ASGI 已发生，公式里的槽位 K 与 nginx 连接限制要人复审）。
 
 ---
@@ -80,35 +80,36 @@
 
 | 编号 | 性质 | 判据 |
 |---|---|---|
-| S3-01 | 队列不拒绝：nginx `listen ... backlog ≥ N`，内核 `somaxconn ≥ N` | 容量模型 + 容器验收 |
+| S3-01 | 两个 listener 的 effective backlog ≥ 64（C3 实测下限，不要求 ≥N）：`min(nginx listen backlog, somaxconn)` 与 `min(uvicorn --backlog, somaxconn)` | 容量模型 + 容器验收 |
 | S3-02 | 排队期间不 504：`proxy_read_timeout ≥ ceil(N/K) × T` | 容量模型 + 容器验收；余量由 Z3 复核 |
 | S3-03 | 全部消化：`批数 × (T + c) ≤ D`，K 为并发槽位（`GH_PROXY_MAX_INFLIGHT`） | 容量模型 + 容器验收；**闭式解，Z3 对 ∀T、∀c 复核** |
 
-### 三组配置的证出结果（2026-12-15）
+### 两组配置的证出结果（2026-12-15）
 
 | 配置 | 批数 | 证出的上界 | 开销预算 | 结论 |
 |---|---|---|---|---|
-| 容器判定用：K=2000、`proxy_read_timeout` 600s、backlog 2048 | 1 | `1×T ≤ 600 ⟺ T ≤ 600` | 无（无排队） | 成立（T=8 时排空 8s） |
-| 生产默认：K=2000、`proxy_read_timeout` 60s（nginx 默认） | 1 | `1×T ≤ 60 ⟺ T ≤ 60` | 无（无排队） | 成立（上游 8s ≪ 60s）；仍需 `somaxconn ≥ 2048` |
+| 容器判定用：K=2000、`proxy_read_timeout` 600s、nginx backlog 2048、uvicorn backlog 2048 | 1 | `1×T ≤ 600 ⟺ T ≤ 600` | 无（无排队） | 成立（T=8 时排空 8s） |
+| 生产默认：K=2000、`proxy_read_timeout` 60s（nginx 默认） | 1 | `1×T ≤ 60 ⟺ T ≤ 60` | 无（无排队） | 成立（上游 8s ≪ 60s）；`somaxconn 128` 满足 S3-01 下限 64 |
 
 也就是：验收用的「2000 并发、上游 8 秒、600 秒内排完」在 **K=2000 槽位**下成立
 （批数 = 1，模型排空 8s；容器实测 2000/2000、22.0s，多出的是建连与调度开销）。
-生产 Pod 实测（2026-12-15）仍有多处限制：`somaxconn 128`（backlog 被截断）、
-`worker_connections 1024`（2000 客户端 + 2000 上游放不下）、nginx 默认读超时 60s、
-`worker_processes 1`；这些要在部署侧抬。
+生产 Pod 实测（2026-12-15）：`somaxconn 128` 会把两个 listener 的 effective backlog
+都截成 128，但仍高于 S3-01 的实测下限 64，**S3-01 本身达标**；`worker_connections 1024`
+（2000 客户端 + 2000 上游放不下）、生产 nginx `listen 80;` 默认 511、nginx 默认读超时
+60s、`worker_processes 1` 仍要在部署侧抬。`uvicorn --backlog 2048` 在 `start.sh` 显式设置。
 
 单组配置可以用 CLI 直接判（`--slots` 也可写 `--workers`）：
 
 ```bash
 python scripts/formal_check.py --slots 2000 --read-timeout 60 \
-    --somaxconn 128 --listen 511 --connections 1024 --upstream 8
-# → S3 判定：不成立（backlog 128 < 2000；连接数 1024 < 2×2000）
+    --somaxconn 128 --listen 511 --uvicorn-backlog 2048 \
+    --connections 1024 --upstream 8
+# → S3 判定：不成立（连接数 1024 < 2×2000；effective backlog 128/128 已满足下限 64）
 ```
 
-**缺什么**：模型没算 nginx 的 `worker_rlimit_nofile`；生产 Pod 实测（2026-12-15）
-`worker_processes 1`、`worker_connections 1024`、`somaxconn 128`——
-**2000 并发在生产有多处放不下**（nginx 连接数、listen backlog、60s 读超时），
-要成立都得改。活性（槽位会不会被永久占住）不在本族，见 S5。
+**缺什么**：模型没算 nginx 的 `worker_rlimit_nofile`；生产 Pod 实测 `worker_processes 1`、
+`worker_connections 1024`，2000 并发在连接数上放不下，要改部署侧。
+S3-01 的 `somaxconn 128` 已满足下限 64。活性（槽位会不会被永久占住）不在本族，见 S5。
 
 ## S4 持续 200 QPS
 
@@ -123,7 +124,7 @@ python scripts/formal_check.py --slots 2000 --read-timeout 60 \
 - **界限**：Q=200、D=60s、上游延迟 0.3s。
 - **断言**：无 502/500/504/503，无非 HTTP 结果；完成时间 ≤ 90 秒；实际吞吐 ≥ 目标的 95%。
 - **容量算术**：200 QPS × 0.3s ≈ 60 并发（生产 p99 1.128s × 200 ≈ 226），远小于 K=2000；
-  但生产还受 `worker_connections 1024` 与 `somaxconn 128` 限制。
+  但生产还受 `worker_connections 1024` 限制。
 - **缺什么**：真实上游链路与生产 Pod 的 200 QPS 回放（线上实测平均只有 5.13 QPS、
   峰值约 9.5 QPS）；本 spec 是容器内的回归门禁。
 
@@ -350,8 +351,9 @@ spec 变成**配置上的可判定断言**，并枚举上游耗时给出容量�
   切到 ASGI 后没有 worker，一个协程占一个槽位，挂起时不占线程；上限低于 2000 时，
   突发里超出的请求会直接 503（S5-03 的快速失败），「2000 个全部完成」就不成立。
 - 参数来源（不写死）：`scripts/container_check.py` 的 `PROD_ENV` / `BURST` / `ORIGIN_DELAY` /
-  `CONSUME_WINDOW`，`tests/integration/nginx.prod.conf` 的 `proxy_read_timeout`
-- `somaxconn` / `listen backlog` 钉成显式值，**不读宿主机 `/proc`**（CI 结论不能因为 runner 镜像换默认
+  `CONSUME_WINDOW`，`tests/integration/nginx.prod.conf` 的 `proxy_read_timeout` 与
+  `listen backlog`，`start.sh` 的 uvicorn `--backlog`
+- `somaxconn` / 两个 listener 的 backlog 钉成显式值，**不读宿主机 `/proc`**（CI 结论不能因为 runner 镜像换默认
   sysctl 而变红变绿）：容器 profile = 4096（判定用），生产 profile = 128（只打印）；
   环境变量 `SOMAXCONN` 可覆盖容器 profile 做临时评估
 - 假设：并发超过槽位 K 时按批处理，每批 K 个请求同时进行，批数 = `ceil(N/K)`；
@@ -373,12 +375,30 @@ N 个并发同时到达。
 
 ### 界限
 
-N 取配置值（2000），somaxconn 取容器 profile。
+N=2000；effective backlog 下限取 C3 实测值 **64**（2026-12-16 本地容器：
+`somaxconn=8` 出现 502/500，`64` 与 `128` 均为 2000/2000；`32` 重复实跑既有
+502/500 也有 2000/2000，未作为稳定下限）。somaxconn 取容器 profile；两个 backlog
+分别取 nginx `listen ... backlog=` 与 uvicorn `--backlog`。
 
 ### 断言
 
-`min(nginx listen backlog, somaxconn) ≥ N`。内核会按 `somaxconn` 静默截断 backlog，
-截断后队列满 → nginx `connect()` EAGAIN → 502。
+`effective backlog = min(listen backlog, somaxconn)`，两条 listener 都要满足：
+
+```
+min(nginx :80   listen backlog, somaxconn) ≥ 64
+min(uvicorn :8000 --backlog,    somaxconn) ≥ 64
+```
+
+内核会按 `somaxconn` 静默截断每个 listen socket 的 backlog。nginx :80 的队列满时，
+客户端 SYN 会被丢弃/重试；uvicorn :8000 的队列满时，nginx 回源连接失败/被重置 →
+502。应用层 `GH_PROXY_MAX_INFLIGHT`
+在 accept 之后，管不到这两个队列。
+
+**下限为什么不是 N**：2000 是并发请求数，不是 accept 队列里同时排队的连接数；
+ASGI 的 nginx/uvicorn accept 很快，`somaxconn=128` 仍能 2000/2000。原先把
+`min(backlog, somaxconn) ≥ N` 当成必要条件，C3 负控证明那是过强的约束，现已降到
+实测下限 64。生产 Pod 的 `somaxconn=128`（两个 listener 的 effective backlog 都是 128）
+因此满足 S3-01。
 
 ## S3-02 排队期间不 504
 

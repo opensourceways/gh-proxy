@@ -2,7 +2,8 @@
 """形式化检查入口：读规约 → STALE → 跑容量模型与 Z3 证明 → 退出码。
 
     python scripts/formal_check.py                  # 容量三条 + Z3 定理
-    python scripts/formal_check.py --slots 2000 --read-timeout 60 --somaxconn 128
+    python scripts/formal_check.py --slots 2000 --read-timeout 60 --somaxconn 128 \
+        --listen 511 --uvicorn-backlog 2048
 
 规约在 `doc/specs.md`（声明式输入），模型在 `formal/`：
 
@@ -46,6 +47,7 @@ def main() -> int:
     parser.add_argument("--read-timeout", type=int, help="proxy_read_timeout（秒）")
     parser.add_argument("--somaxconn", type=int, help="net.core.somaxconn")
     parser.add_argument("--listen", type=int, help="nginx listen backlog")
+    parser.add_argument("--uvicorn-backlog", type=int, help="uvicorn --backlog")
     parser.add_argument("--connections", type=int, help="nginx 可用连接总数")
     parser.add_argument("--upstream", type=int, help="上游单请求耗时（秒），默认取 fixture 的 8")
     args = parser.parse_args()
@@ -68,6 +70,7 @@ def main() -> int:
         cfg = capacity.deployment_config(
             somaxconn=args.somaxconn, slots=args.slots,
             read_timeout=args.read_timeout, listen=args.listen,
+            uvicorn_backlog=args.uvicorn_backlog,
             connections=args.connections)
         if args.upstream:
             cfg["delay"] = args.upstream

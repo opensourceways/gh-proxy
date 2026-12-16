@@ -15,7 +15,7 @@
 | C5 | 826MB 响应：uvicorn 的 RSS 与 fd 有界（G5/T5） | 不随 body 线性增长 |
 | C6 | 涓流（每 30s 1 字节）：速率下限中断并归还槽位（§4.1/T4） | 读超时抓不到涓流 |
 | C7 | 持续 200 QPS 60s（12000 个请求）：无 502/500/504（S4） | 吞吐回归 |
-| C2 | listen 队列满时 nginx 返回 502，日志里有 `connect() ... failed (11)` | 队列满不能变成假透传或挂死 |
+| 负控 | `--negative-control read_timeout` / `somaxconn`：C3 必须红 | 证明 C3 对回源超时 / accept 队列敏感 |
 
 容器里跑的是本仓库镜像（默认现构建），覆盖项与生产一致：
 `tests/integration/nginx.prod.conf`（生产 nginx.conf 副本）与
@@ -46,6 +46,10 @@ PROD_ENV = {
     "GH_PROXY_MAX_INFLIGHT": "2000",
 }
 # spec：2000 并发；5 分钟内不许 502/500/504；10 分钟内 2000 个必须全部消化完
+# S3-01 的 effective backlog 下限：C3 本地实测 64/128 稳定 2000/2000；
+# 32 重复实跑既有 502/500 也有 2000/2000，不作稳定下限；8 可稳定触发负控
+MIN_BACKLOG = 64
+NEGATIVE_SOMAXCONN = 8
 CPU_LIMIT = "2"      # 与生产 Pod 的 CPU limit 一致
 TOLERANCE = 0.15     # 实测排空时间与模型预测的允许偏差
 BURST = 2000
@@ -104,9 +108,9 @@ def certs_dir() -> Path:
     return directory
 
 
-# 只留机制清楚、实测对得上的两条；fd 那条试过两次（1024 / 512）都变红，
+# 只跑 C3；两条都必须让 C3 变红。fd 那条试过两次（1024 / 512）都变红，
 # 但 nginx 日志里没有任何 fd 或连接槽位耗尽记录，失败机制对不上，已撤掉
-NEGATIVE_CONTROLS = ("read_timeout",)
+NEGATIVE_CONTROLS = ("read_timeout", "somaxconn")
 
 
 def broken_fixtures(kind: str, workdir: Path) -> Path:
@@ -123,7 +127,7 @@ def broken_fixtures(kind: str, workdir: Path) -> Path:
 
 
 def start_container(image: str, certs: Path, logs: Path, fixtures: Path = FIXTURES,
-                    listen: str = "", nofile: str = "16384"):
+                    nofile: str = "16384", sysctls=None):
     run(["docker", "rm", "-f", NAME])
     cmd = ["docker", "run", "-d", "--name", NAME]
     for host in HOSTS:
@@ -139,6 +143,8 @@ def start_container(image: str, certs: Path, logs: Path, fixtures: Path = FIXTUR
             "-e", f"TRICKLE_INTERVAL={TRICKLE_INTERVAL}",
             "-e", f"TRICKLE_LENGTH={TRICKLE_LENGTH}",
             "-e", f"ORIGIN_FAST_DELAY={FAST_DELAY}"]
+    for key, value in (sysctls or {}).items():
+        cmd += ["--sysctl", f"{key}={value}"]
     for key, value in PROD_ENV.items():
         cmd += ["-e", f"{key}={value}"]
     cmd += [image, "sh", "-c", START_CMD]
@@ -476,16 +482,17 @@ def main() -> int:
 
     certs = certs_dir()
     LOGS.mkdir(parents=True, exist_ok=True)
-    fixtures, listen, nofile = FIXTURES, "", "16384"
+    fixtures, nofile = FIXTURES, "16384"
+    sysctls = {}
     if args.negative_control:
         fixtures = broken_fixtures(args.negative_control, certs)
-        if args.negative_control == "listen":
-            listen = "100"
+        if args.negative_control == "somaxconn":
+            sysctls = {"net.core.somaxconn": str(NEGATIVE_SOMAXCONN)}
     try:
         make_certs(certs)
         cid = start_container(image, certs, LOGS, fixtures=fixtures,
-                              listen=listen, nofile=nofile)
-        print(f"容器 {cid} 已起，镜像 {image}，env {PROD_ENV}")
+                              nofile=nofile, sysctls=sysctls)
+        print(f"容器 {cid} 已起，镜像 {image}，env {PROD_ENV}，sysctl {sysctls}")
         mounted = run(["docker", "exec", NAME, "sh", "-c",
                        "ls /certs/ca.pem /certs/server.pem /fixtures/origin.py"])
         if mounted.returncode != 0:
@@ -494,13 +501,16 @@ def main() -> int:
         if not wait_ready():
             return 1
         failures = []
-        for name, check in (("C0 接口约定（nginx → uvicorn）", check_c0),
-                            ("C4 接口约定（直连 uvicorn）", check_c4),
-                            ("C1 大响应头不吞状态码", check_c1),
-                            ("C5 826MB 响应：RSS 与 fd 不随 body 增长（G5/T5）", check_c5),
-                            ("C6 涓流：速率下限中断并归还槽位（§4.1/T4）", check_c6),
-                            ("C7 持续 200 QPS 60s（S4）", check_c7),
-                            (f"C3 {BURST} 并发：5min 无 502/500/504，10min 全部消化", check_c3)):
+        checks = (("C0 接口约定（nginx → uvicorn）", check_c0),
+                  ("C4 接口约定（直连 uvicorn）", check_c4),
+                  ("C1 大响应头不吞状态码", check_c1),
+                  ("C5 826MB 响应：RSS 与 fd 不随 body 增长（G5/T5）", check_c5),
+                  ("C6 涓流：速率下限中断并归还槽位（§4.1/T4）", check_c6),
+                  ("C7 持续 200 QPS 60s（S4）", check_c7),
+                  (f"C3 {BURST} 并发：5min 无 502/500/504，10min 全部消化", check_c3))
+        if args.negative_control:
+            checks = tuple(item for item in checks if item[0].startswith("C3 "))
+        for name, check in checks:
             ok, detail = check()
             print(f"  {'OK ' if ok else 'FAIL'} {name}：{detail}")
             if not ok:
