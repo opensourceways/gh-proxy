@@ -21,6 +21,8 @@ FORBIDDEN_IN_TESTS = {"size_limit", "CHUNK_SIZE"}
 HARNESS_FILES = {"test_doc_traceability.py"}
 # 明确不挂性质的用例（必须写理由），键是 文件::用例
 DECLARED_OFF = {}
+# 只属于 Flask 兼容层（app/main.py 的 iter_content）的性质；ASGI 由 S1-22 覆盖流式转发
+FLASK_ONLY_PROPERTIES = {"S1-15", "S1-16"}
 
 
 def _tagged_cases():
@@ -90,6 +92,26 @@ def test_every_spec_property_has_a_judgement():
     judged |= set(getattr(container_check, "CONTAINER_PROPERTIES", ()))
     unjudged = sorted(set(spec_props) - judged)
     assert not unjudged, f"这些性质在 spec 里列了，却没有用例/模型/容器检查：{unjudged}"
+
+
+def test_every_s1_s2_property_has_asgi_case():
+    """S1/S2 的每条性质都要有 ASGI 用例；Flask-only 的两条显式登记。"""
+    spec_props = _spec_properties()
+    asgi_covered = set()
+    for path in sorted((REPO / "tests").glob("test_*.py")):
+        if "asgi" not in path.name.lower():
+            continue
+        text = path.read_text(encoding="utf-8")
+        asgi_covered |= set(re.findall(r"^# 性质：(S\d-\d+)", text, re.MULTILINE))
+    missing = sorted(
+        pid for pid in spec_props
+        if pid.startswith(("S1-", "S2-"))
+        and pid not in FLASK_ONLY_PROPERTIES
+        and pid not in asgi_covered
+    )
+    assert not missing, f"这些 S1/S2 性质没有 ASGI 用例：{missing}"
+    leaked = sorted(FLASK_ONLY_PROPERTIES & asgi_covered)
+    assert not leaked, f"这些性质已登记为 Flask-only，却出现在 ASGI 用例里：{leaked}"
 
 
 def test_property_sentences_are_consistent():

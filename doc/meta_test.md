@@ -21,17 +21,18 @@
 | 关 | 谁在做 | 能抓到什么 | 抓不到什么 |
 |---|---|---|---|
 | ① 标签 | 用例上方 `# 性质：S1-01 <一句话>` | 这条用例**声称**锁哪条性质 | 声称得对不对 |
-| ② 结构机检 | `tests/test_doc_traceability.py`（12 条），CI 跑 | 编号在 spec 里存在、判据在、一句话一致、登记表自洽 | 用例是不是真的测到了那句话 |
+| ② 结构机检 | `tests/test_doc_traceability.py`（13 条），CI 跑 | 编号在 spec 里存在、判据在、一句话一致、登记表自洽 | 用例是不是真的测到了那句话 |
 | ③ 改坏 | `scripts/mutation_check.py`（13 行），CI 跑 | 改坏后用例确实红；不改坏时必须绿 | 改坏范围是否恰当 |
 | ④ 语义评审 | 人读代码与性质原文，**不进 CI** | 拆句、边界取值、是否从入口测 | 自动化不了 |
 
-## ② 的 12 条检查
+## ② 的 13 条检查
 
 | 检查 | 抓什么 | 什么情况会红 |
 |---|---|---|
 | `test_properties_are_parsed` | 用例上方的性质声明能解析，且不少于 10 条 | 标签格式改坏，检查整体空转 |
 | `test_property_tags_exist_in_spec` | 用例上标的性质编号必须在 `doc/specs.md` 里存在 | 写了一个 spec 里没有的编号 |
 | `test_every_spec_property_has_a_judgement` | `doc/specs.md` 每条性质至少有一种判据（用例标签 / 形式化模型 / 容器检查） | spec 加了新性质却没有跑它的判据 |
+| `test_every_s1_s2_property_has_asgi_case` | S1/S2 的每条性质都有 ASGI 用例；Flask-only 两条显式登记 | 新性质只加 Flask 用例，或 Flask-only 登记漂了 |
 | `test_property_sentences_are_consistent` | 同一条性质在多处声明时，一句话必须一致 | 两条用例对同一性质写了不同说法 |
 | `test_every_test_file_is_accounted_for` | 每个测试文件要么标性质，要么在豁免表 | 新加 `test_x.py` 没标也没解释 |
 | `test_every_test_is_tagged_or_declared_off` | **逐条** `def test_` 要么标性质，要么在 `DECLARED_OFF` 登记理由 | 在已标性质的文件里新增一条没标的用例 |
@@ -62,11 +63,11 @@
 
 ## 在线层
 
-`tests/test_online.py`，标 `@pytest.mark.online`：**自起服务 + 真实上游 github.com**。
-Flask 版与 ASGI 版各一套（S1-17/18/19）。
+`tests/test_online.py`（Flask）与 `tests/test_online_asgi.py`（ASGI），标 `@pytest.mark.online`：
+**自起服务 + 真实上游 github.com**，各三条（S1-17/18/19）。
 
 - 不打任何部署实例，测的仍是自己；
-- 默认不跑：CI 用 `-m 'not integration and not online'` 排除；手动 `pytest tests/test_online.py -q`。
+- 默认不跑：CI 用 `-m 'not integration and not online'` 排除；手动 `pytest tests/test_online.py tests/test_online_asgi.py -q`。
 
 在线层能证明、离线层证明不了的两件事：真实上游的 401/404 语义（谁来定状态码），
 以及 GitHub 的 401 文案随 User-Agent/凭据变化（本机 `Invalid username or token...`，
@@ -108,6 +109,6 @@ ASGI 的行写 `"file": "app/asgi.py"`。
 | `formal` | `python scripts/formal_check.py`（STALE 覆盖 `app/main.py` / `app/asgi.py`；退出码 0 / 1 / 2 / 3 / 4，见设计 §2.6） |
 | `tla` | 装 JDK 17 与 `tla2tools.jar` 后跑 `python scripts/tla_check.py`（3 个 TLA 模型、9 份配置，正反都有） |
 | `container` | `docker build` + `python scripts/container_check.py --image gh-proxy:ci`（C0/C1/C3/C4/C5/C6/C7） |
-| `online` | `pytest tests/test_online.py -q`（只在 PR 与手动触发时跑；Flask + ASGI 各一套） |
+| `online` | `pytest tests/test_online.py tests/test_online_asgi.py -q`（只在 PR 与手动触发时跑；Flask + ASGI 各一套） |
 
 `container` job 起真实 nginx + uvicorn + 容器内假上游，验证部署侧行为。

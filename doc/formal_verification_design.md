@@ -228,12 +228,12 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收 C0–C
 
 | 层 | 产物 | 回答的问题 |
 |---|---|---|
-| 结构核对 | `tests/test_doc_traceability.py`（12 条） | 性质编号在 spec 里存在、每条性质有判据、标签/登记表自洽 |
+| 结构核对 | `tests/test_doc_traceability.py`（13 条） | 性质编号在 spec 里存在、每条性质有判据、ASGI 覆盖、标签/登记表自洽 |
 | 改坏验证 | `tests/mutation_registry.py`（13 行）、`scripts/mutation_check.py` | 用例对某个已知改坏敏感吗 |
 | 在线层 | `tests/test_online.py`（6 条：Flask 3 + ASGI 3） | 真实上游下的行为是否与离线一致 |
 | 容器验收 | `scripts/container_check.py`（C0/C1/C3/C4/C5/C6/C7） | 部署层的语义、容量、内存/fd、涓流、持续 QPS |
 
-实跑（2026-12-16）：`pytest -m 'not integration and not online'` 106 passed（含 5 条穷举矩阵）、
+实跑（2026-12-16）：`pytest -m 'not integration and not online'` 107 passed（含 5 条穷举矩阵）、
 `mutation_check` 13 行通过、`formal` proved（Z3 三条定理）、`tla` 9 份配置符合预期；
 本地容器检查 `CONTAINER_RESULT: pass`（C0/C1/C3/C4/C5/C6/C7）。
 
@@ -433,7 +433,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收 C0–C
 | `formal/` | `capacity.py`（容量模型）、`proof.py`（Z3 复核）、`spec.py`（读规约 + STALE）；TLA 模型在 `formal/tla/`；穷举矩阵在 `tests/` | **已落地** |
 | `scripts/formal_check.py` | 入口（CLI）：读规约 → STALE → 容量 / Z3 → 退出码 0 / 1 / 2 / 3 / 4（D4、D9） | **已落地** |
 | `.github/workflows/test.yaml` | `formal` / `tla` / `container` / `online` / `pytest` 五个 job | **已落地** |
-| `tests/test_doc_traceability.py` | 性质挂靠 + 性质编号/判据互检（12 条） | 已改 |
+| `tests/test_doc_traceability.py` | 性质挂靠 + 性质编号/判据/ASGI 覆盖互检（13 条） | 已改 |
 | `tests/mutation_registry.py` | 支持 `file`（默认 `app/main.py`，ASGI 行 `app/asgi.py`）；13 行 | 已改 |
 | `tests/integration/ACCEPTANCE.md` | 部署层集成验收标准（不属于五步工作流） | **已落地** |
 | `formal/proof.py` | S3 的闭式解与 Z3 复核（∀T、∀c；命题平凡，不是卖点） | **已落地**（3 条定理） |

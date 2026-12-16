@@ -115,4 +115,4 @@ jobs:
           pip install 'flask>=3,<4' 'requests>=2,<3' 'pytest>=8' 'starlette>=0.37' 'httpx>=0.27'
 
       - name: Run online tests
-        run: pytest tests/test_online.py -q
+        run: pytest tests/test_online.py tests/test_online_asgi.py -q
