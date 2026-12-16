@@ -86,7 +86,7 @@ def test_upstream_http_error_is_passed_through(status, body):
     assert headers.get("x-from") == "upstream"
 
 
-# 性质：S1-20 回源请求不补客户端库的默认头
+# 性质：S1-20 回源请求不补客户端库的默认头（requests / httpx）
 def test_asgi_upstream_request_has_no_library_default_headers():
     seen = []
 

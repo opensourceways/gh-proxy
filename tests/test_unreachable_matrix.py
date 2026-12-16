@@ -99,6 +99,6 @@ def violations():
     return run_matrix()
 
 
-# 性质：S2-09 上游不可达时返回代理失败码，且不回显客户端凭据
+# 性质：S2-09 上游不可达时返回代理失败码，且凭据不出现在响应体、响应头、stderr
 def test_unreachable_upstream_yields_proxy_error_without_credentials(violations):
     assert not violations, f"{len(violations)} 个组合违反；首个：{violations[0]}"

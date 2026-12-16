@@ -136,12 +136,12 @@ def test_asgi_body_bytes(violations):
     assert not violations["S1-03"], f"{len(violations['S1-03'])} 个组合违反：{violations['S1-03'][0]}"
 
 
-# 性质：S1-04 响应头包含上游全部头
+# 性质：S1-04 响应头不多不少：含上游全部头，且不多出上游没有的头
 def test_asgi_response_headers(violations):
     assert not violations["S1-04"], f"{len(violations['S1-04'])} 个组合违反：{violations['S1-04'][0]}"
 
 
-# 性质：S2-09 上游不可达时返回代理失败码，且不回显客户端凭据
+# 性质：S2-09 上游不可达时返回代理失败码，且凭据不出现在响应体、响应头、stderr
 def test_asgi_unreachable_leaks_nothing():
     def handler(request):
         raise httpx.ConnectError(f"cannot reach {request.url}")

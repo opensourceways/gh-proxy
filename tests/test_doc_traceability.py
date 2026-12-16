@@ -115,10 +115,13 @@ def test_every_s1_s2_property_has_asgi_case():
 
 
 def test_property_sentences_are_consistent():
-    """同一条性质在多处声明时，一句话必须一致。"""
+    """同一条性质在用例标签与 doc/specs.md 性质表里，一句话必须一致。"""
+    spec_props = _spec_properties()
     problems = {}
     for pid, cases in _tagged_cases().items():
         sentences = {sentence for _, _, _, sentence in cases}
+        if pid in spec_props:
+            sentences.add(spec_props[pid][0])
         if len(sentences) > 1:
             problems[pid] = sorted(sentences)
     assert not problems, f"同一性质声明了不同的一句话：{problems}"

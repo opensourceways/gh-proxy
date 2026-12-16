@@ -33,7 +33,7 @@
 | `test_property_tags_exist_in_spec` | 用例上标的性质编号必须在 `doc/specs.md` 里存在 | 写了一个 spec 里没有的编号 |
 | `test_every_spec_property_has_a_judgement` | `doc/specs.md` 每条性质至少有一种判据（用例标签 / 形式化模型 / 容器检查） | spec 加了新性质却没有跑它的判据 |
 | `test_every_s1_s2_property_has_asgi_case` | S1/S2 的每条性质都有 ASGI 用例；Flask-only 两条显式登记 | 新性质只加 Flask 用例，或 Flask-only 登记漂了 |
-| `test_property_sentences_are_consistent` | 同一条性质在多处声明时，一句话必须一致 | 两条用例对同一性质写了不同说法 |
+| `test_property_sentences_are_consistent` | 同一条性质在用例标签与 `doc/specs.md` 性质表里，一句话必须一致 | 用例标签与 spec 描述漂了，或两条用例写了不同说法 |
 | `test_every_test_file_is_accounted_for` | 每个测试文件要么标性质，要么在豁免表 | 新加 `test_x.py` 没标也没解释 |
 | `test_every_test_is_tagged_or_declared_off` | **逐条** `def test_` 要么标性质，要么在 `DECLARED_OFF` 登记理由 | 在已标性质的文件里新增一条没标的用例 |
 | `test_property_tests_are_not_skipped` | 标了性质的用例不许 skip/xfail | 用例挂了 `@pytest.mark.skip` |

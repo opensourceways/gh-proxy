@@ -158,7 +158,7 @@ def test_favicon_is_served():
     assert headers["content-type"].startswith("image/vnd.microsoft.icon")
 
 
-# 性质：S2-09 上游不可达时返回代理失败码，且不回显客户端凭据
+# 性质：S2-09 上游不可达时返回代理失败码，且凭据不出现在响应体、响应头、stderr
 def test_upstream_failure_is_redacted():
     def mock(request):
         raise httpx.ConnectError("failed https://github.com/x?token=abc123")
@@ -171,7 +171,7 @@ def test_upstream_failure_is_redacted():
     assert b"ConnectError" in content
 
 
-# 性质：S5-03 同时在途的代理请求数有上限，超限立即 503
+# 性质：S5-03 同时在途的代理请求数不超过 K，超限立即 503
 def test_over_cap_returns_503(monkeypatch):
     async def no_slot():
         return False
@@ -222,7 +222,7 @@ def test_slot_counter_returns_to_zero():
     assert asgi._inflight is None or asgi._inflight.used == 0, "槽位没有归还"
 
 
-# 性质：S5-02 每个请求最终都有结果：成功 / 代理失败 / 客户端 504
+# 性质：S5-02 每个请求最终都有结果：成功 / 代理失败 / 客户端 504 / 客户端断开
 def test_upstream_timeout_becomes_proxy_error():
     def mock(request):
         raise httpx.ReadTimeout("timed out")
@@ -289,7 +289,7 @@ def test_max_duration_aborts_long_stream(monkeypatch):
     assert asgi._inflight is None or asgi._inflight.used == 0
 
 
-# 性质：S5-03 同时在途的代理请求数有上限，超限立即 503
+# 性质：S5-03 同时在途的代理请求数不超过 K，超限立即 503
 def test_default_low_speed_settings():
     """默认：1MiB/s 持续 60s；总时长上限默认关闭（设计不建议单一总时长）。"""
     assert asgi.LOW_SPEED_LIMIT == 1048576
