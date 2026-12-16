@@ -1,7 +1,7 @@
 # 部署层验收（tests/integration/ACCEPTANCE.md）
 
 这份是**容器级集成测试的验收标准**，不是形式化性质：它由 `container` job
-（`docker build` 本仓库镜像 + `scripts/container_check.py`）验证，跑一次约 2 分钟。
+（`docker build` 本仓库镜像 + `scripts/container_check.py`）验证，跑一次约 3 分钟。
 形式化性质与容量模型在 `doc/specs.md`。
 
 纯应用层（pytest）观察不到 nginx + uvicorn，这一层由容器级集成测试看护：
@@ -46,6 +46,7 @@ C4 接口约定（直连 uvicorn）    → 同上
 C1 上游 404 + 约 5.5KB 响应头 → 客户端 404（19 个响应头）
 C5 826MB 级响应：uvicorn RSS 40.1→40.7MB，fd 7→9，耗时 3.36s
 C6 涓流（每 30s 1 字节）：60.1s 后被速率下限中断（客户端 IncompleteRead），后续请求 200
+C7 持续 200 QPS 60s → {'200': 12000}，耗时 60.4s，实际 198.7 QPS（假上游 fast 延迟 0.3s）
 C3 突发 2000 并发 → {'200': 2000}，耗时 18.1s（本地容器）/ 22.0s（CI）
    nginx 日志：failed(11)=0、too many open files=0
    模型 K=2000 → 批数=1，预测 8s；实测多出的是建连与调度开销，批数为 1 时只查

@@ -14,6 +14,7 @@
 | C4 | 接口约定（直连 uvicorn） | 不经 nginx 的同一套断言 |
 | C5 | 826MB 响应：uvicorn 的 RSS 与 fd 有界（G5/T5） | 不随 body 线性增长 |
 | C6 | 涓流（每 30s 1 字节）：速率下限中断并归还槽位（§4.1/T4） | 读超时抓不到涓流 |
+| C7 | 持续 200 QPS 60s（12000 个请求）：无 502/500/504（S4） | 吞吐回归 |
 | C2 | listen 队列满时 nginx 返回 502，日志里有 `connect() ... failed (11)` | 队列满不能变成假透传或挂死 |
 
 容器里跑的是本仓库镜像（默认现构建），覆盖项与生产一致：
@@ -52,6 +53,9 @@ ORIGIN_DELAY = 8     # 假上游每个请求耗时（秒）
 BIG_BYTES = 826 * 1024 * 1024   # G5 大响应体：826MB 级
 TRICKLE_INTERVAL = 30           # §4.1 涓流：每 30s 1 字节（读超时 300s 不会触发）
 TRICKLE_LENGTH = 1000000
+SUSTAINED_QPS = 200             # S4：持续 200 QPS
+SUSTAINED_SECONDS = 60          # S4：持续 60 秒（12000 个请求）
+FAST_DELAY = 0.3                # 假上游 fast 路由的延迟（≈生产 p50 0.325s）
 NO_ERROR_WINDOW = 300
 CONSUME_WINDOW = 600
 CLIENT_TIMEOUT = 660  # 比 10 分钟窗口略长：超时即视为没消化完
@@ -132,7 +136,8 @@ def start_container(image: str, certs: Path, logs: Path, fixtures: Path = FIXTUR
             "-e", f"ORIGIN_DELAY={ORIGIN_DELAY}",
             "-e", f"ORIGIN_BIG_BYTES={BIG_BYTES}",
             "-e", f"TRICKLE_INTERVAL={TRICKLE_INTERVAL}",
-            "-e", f"TRICKLE_LENGTH={TRICKLE_LENGTH}"]
+            "-e", f"TRICKLE_LENGTH={TRICKLE_LENGTH}",
+            "-e", f"ORIGIN_FAST_DELAY={FAST_DELAY}"]
     for key, value in PROD_ENV.items():
         cmd += ["-e", f"{key}={value}"]
     cmd += [image, "sh", "-c", START_CMD]
@@ -335,6 +340,43 @@ def check_c6():
     return not problems, detail + ("；问题：" + "；".join(problems) if problems else "")
 
 
+
+def check_c7():
+    """S4：以 200 QPS 持续 60 秒（共 12000 个请求），不出现 502/500/504。"""
+    url = "http://127.0.0.1:80/github.com/octocat/Hello-World/archive/fast"
+    result = run(
+        ["docker", "exec", NAME, "python3", "/fixtures/qps.py", url,
+         str(SUSTAINED_QPS), str(SUSTAINED_SECONDS), "20"],
+        timeout=SUSTAINED_SECONDS + 120,
+    )
+    if result.returncode != 0:
+        return False, f"QPS 压测失败：{result.stderr.strip()[:200]}"
+    try:
+        data = json.loads(result.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return False, f"qps.py 输出不是 JSON：{result.stdout[:200]}"
+    expected = SUSTAINED_QPS * SUSTAINED_SECONDS
+    counts = data.get("counts", {})
+    problems = []
+    if data.get("total") != expected:
+        problems.append(f"发出 {data.get('total')} 个请求，期望 {expected}")
+    for code in ("502", "500", "504", "503"):
+        if counts.get(code):
+            problems.append(f"出现 {counts[code]} 个 {code}")
+    non_http = {k: v for k, v in counts.items() if not k.isdigit()}
+    if non_http:
+        problems.append(f"有请求没拿到 HTTP 响应：{non_http}")
+    elapsed = data.get("elapsed", 0)
+    if elapsed > SUSTAINED_SECONDS * 1.5:
+        problems.append(f"耗时 {elapsed}s 超过 {SUSTAINED_SECONDS * 1.5:.0f}s")
+    achieved = expected / elapsed if elapsed else 0
+    if achieved < SUSTAINED_QPS * 0.95:
+        problems.append(f"实际吞吐 {achieved:.1f} QPS < 目标的 95%")
+    detail = (f"{data.get('total')} 个请求 / {SUSTAINED_SECONDS}s（目标 {SUSTAINED_QPS} QPS）→ "
+              f"{counts}，耗时 {elapsed}s，实际 {achieved:.1f} QPS")
+    return not problems, detail + ("；问题：" + "；".join(problems) if problems else "")
+
+
 def check_c1():
     """上游 404 + 大响应头 → 客户端必须拿到 404。"""
     script = (
@@ -456,6 +498,7 @@ def main() -> int:
                             ("C1 大响应头不吞状态码", check_c1),
                             ("C5 826MB 响应：RSS 与 fd 不随 body 增长（G5/T5）", check_c5),
                             ("C6 涓流：速率下限中断并归还槽位（§4.1/T4）", check_c6),
+                            ("C7 持续 200 QPS 60s（S4）", check_c7),
                             (f"C3 {BURST} 并发：5min 无 502/500/504，10min 全部消化", check_c3)):
             ok, detail = check()
             print(f"  {'OK ' if ok else 'FAIL'} {name}：{detail}")

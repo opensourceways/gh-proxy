@@ -12,7 +12,9 @@
 - 路径里含 `trickle`：先发头，再每 `TRICKLE_INTERVAL` 秒发 1 字节（默认 30s），
   用来验 §4.1 的速率下限（读超时抓不到这种涓流）；
 - 路径里含 `big`：按 `ORIGIN_BIG_BYTES`（默认 826MB）流式发大响应，
-  用来验 G5 内存与 fd 不随 body 大小增长。
+  用来验 G5 内存与 fd 不随 body 大小增长；
+- 路径里含 `fast`：延迟 `ORIGIN_FAST_DELAY`（默认 0.3s，≈生产 p50）后返回 200，
+  用来验 S4 持续 QPS。
 
 只依赖标准库；证书由 scripts/container_check.py 生成并挂到 /certs。
 """
@@ -27,6 +29,7 @@ import time
 BIG_COOKIE = "x" * 4000
 DELAY = float(os.environ.get("ORIGIN_DELAY", "15"))
 TRICKLE_INTERVAL = float(os.environ.get("TRICKLE_INTERVAL", "30"))
+FAST_DELAY = float(os.environ.get("ORIGIN_FAST_DELAY", "0.3"))
 TRICKLE_LENGTH = int(os.environ.get("TRICKLE_LENGTH", "1000000"))
 BIG_BYTES = int(os.environ.get("ORIGIN_BIG_BYTES", str(826 * 1024 * 1024)))
 
@@ -58,6 +61,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # 慢但有限：到点必须响应，否则「无 502/500/504」会被"永不回答"空过
             time.sleep(DELAY)
             body = b"slow-ok"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if "fast" in self.path:
+            time.sleep(FAST_DELAY)
+            body = b"ok"
             self.send_response(200)
             self.send_header("Content-Type", "text/plain")
             self.send_header("Content-Length", str(len(body)))
