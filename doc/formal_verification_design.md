@@ -435,7 +435,7 @@ python scripts/container_check.py --image gh-proxy:ci   # 部署层验收（需 
 | `formal/tla/` | S5 的模型（TLA+）：worker 释放与请求有结果，含 nginx 60s 那一层 | **已落地**（`fair.cfg` 通过；`nolimit.cfg` 只违反 S5-01） |
 | `scripts/tla_check.py` | 跑 TLC 并核对两份配置的期望（防模型空转） | **已落地** |
 | `Makefile` | 统一入口；本仓库当前没有 Makefile | 未做（入口见 §2.6） |
-| `.agents/skills/formal-spec-review/` | 新增（D11） | 未做 |
+| `.agents/skills/formal-spec-review/` | 新增（D11 独立只读审校） | **已落地**（随 `.agents/skills/formal-{dev,intent,model,verify,deliver}/` 套件一并落地） |
 
 ---
 
