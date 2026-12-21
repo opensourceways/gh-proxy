@@ -174,7 +174,7 @@ S1 与 S2-09 是**直接打在真实 `app/main.py` 上的有界穷举**（`forma
 
 - 模型：`formal/passthrough.py`
 - 被建模文件：`app/main.py`
-- blob：`71b8edc6190406bad658101eb499e6bd70dc1587`
+- blob：`06c848b647549f035e297cf6f6555042e7a23cb1`
 - 界限：上游状态码 ∈ {200, 206, 301, 302, 401, 403, 404, 500, 502}（9 种）
   × 上游头子集 ⊆ {`Content-Type`, `Set-Cookie`, `X-From`, `ETag`, `Cache-Control`,
   `WWW-Authenticate`, `Content-Encoding`}（2⁷ = 128 种）× 上游 body 长度 ∈ {0, 1, 8, 4096, 65536}（5 种）
@@ -380,19 +380,21 @@ stdout 的一行 = `_write_access_log` 的一次调用。
 
 ### 假设
 
-阶段由 O3 计时适配器记录的 dns/connect/tls 推断，errno 取异常链上第一个带 errno 的 OSError。
+阶段由 O3 握手打点推断（`_TimedSSLContext.wrap_socket` 的起止时间戳：未进入握手为 connect，进入未完成为 tls，完成为 header）；
+没有时间戳可用（http 上游、经 HTTP(S)_PROXY、计时钩子自检失效）时记 `unknown`，不猜。
+errno 取异常链上第一个带 errno 的 OSError。
 
 ### 界限
 
-失败 ∈ {DNS 失败, 连接被拒, 响应头前断开, 响应体中断, http 上游失败, 第二跳失败}。
+失败 ∈ {DNS 失败, 连接被拒, 握手失败, 响应头前断开, 响应体中断, http 上游失败, 第二跳失败}。
 
 ### 断言
 
-1. `error_stage` ∈ {dns, connect, tls, header, body}，`outcome` = `_UPSTREAM_OUTCOME[error_stage]`；
+1. `error_stage` ∈ {dns, connect, tls, header, body, unknown}，`outcome` = `_UPSTREAM_OUTCOME[error_stage]`；
 2. 没有 TLS 阶段记录时，失败不标为 `tls`；
 3. 第二跳的失败不复用第一跳记录的阶段。
 
-机检：`tests/test_observability.py`（`# 性质：S6-03` 的 7 个用例）；改坏行见 `tests/mutation_registry.py`。
+机检：`tests/test_observability.py`（`# 性质：S6-03` 的用例）；改坏行见 `tests/mutation_registry.py`。
 
 ---
 

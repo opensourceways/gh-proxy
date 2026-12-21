@@ -5,11 +5,14 @@ FROM ${BASE_IMAGE}
 
 LABEL maintainer="hunshcn <hunsh.cn@gmail.com>"
 
-# 注意：app/main.py 的分阶段计时（O3）耦合了 requests / urllib3 的内部结构：
-#   requests.HTTPAdapter.init_poolmanager、urllib3.PoolManager.pool_classes_by_scheme、
-#   HTTPSConnection.connect 内部调用 _new_conn。
-# 升级 flask/requests/urllib3 后需跑 tests/test_observability.py，确认 phases 仍有值。
-RUN pip install flask requests
+# 注意：app/main.py 的分阶段耗时（O3）依赖两处公开接口：
+#   requests.HTTPAdapter.init_poolmanager 把 ssl_context 交给 urllib3；
+#   urllib3 握手时调用 ssl.SSLContext.wrap_socket，_TimedSSLContext 在这里打点。
+# 不替换 requests / urllib3 的任何类。进程启动后首次 https 回源会自检：握手不再经过
+# wrap_socket 时自动降级（phases 只剩 ttfb_ms/transfer_ms，error_stage 记 unknown），
+# 并在 stderr 告警一次。升级 flask/requests/urllib3 后请跑 tests/test_observability.py，
+# 确认真实握手用例仍能拆出 connect_ms / tls_ms。
+RUN pip install flask requests certifi
 
 COPY ./app /app
 WORKDIR /app

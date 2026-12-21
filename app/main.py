@@ -3,12 +3,14 @@ import json
 import os
 import re
 import socket
+import ssl
 import sys
 import threading
 import time
 import uuid
 from datetime import datetime, timezone
 
+import certifi
 import requests
 from flask import Flask, Response, g, redirect, request
 from requests.adapters import HTTPAdapter
@@ -17,8 +19,6 @@ from requests.exceptions import (
     ContentDecodingError, ConnectionError, StreamConsumedError)
 from requests.utils import (
     stream_decode_response_unicode, iter_slices, CaseInsensitiveDict)
-from urllib3.connection import HTTPConnection, HTTPSConnection
-from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 from urllib3.exceptions import (
     DecodeError, ReadTimeoutError, ProtocolError)
 from urllib.parse import quote, urlsplit
@@ -123,44 +123,68 @@ def _close_quietly(obj):
         pass
 
 
-# O3 分阶段耗时。DNS 与 TCP 建连在 urllib3 里绑定在一次 socket.create_connection
-# 中，合并为 connect；TLS 用 connect() 总耗时减去 TCP 部分近似（urllib3 不单独暴露握手）。
+# O3 分阶段耗时。TLS 握手的起止由 _TimedSSLContext 在 ssl.SSLContext.wrap_socket 上打点：
+# urllib3 握手必经这个标准库公开方法，调用时刻 ≈ TCP 建连完成，返回时刻 = 握手完成。
+# 不替换 urllib3 的连接类，也不碰它的私有成员。DNS 与 TCP 建连绑定在一次
+# socket.create_connection 中，合并为 connect。
 _phase_local = threading.local()
+# None = 尚未自检；True/False = 计时钩子是否仍然生效（见 _check_timing_hooks）
+_timing_hooks_active = None
+_hooks_warned = False
 
 
 def _reset_phases():
-    _phase_local.phases = {}
-    _phase_local.stages = set()
+    _phase_local.ctx = None
+    _phase_local.started = None
 
 
-def _record_phase(name, seconds):
-    phases = getattr(_phase_local, 'phases', None)
-    if phases is None:
-        phases = {}
-        _phase_local.phases = phases
-    phases[name] = phases.get(name, 0.0) + seconds
+def _check_timing_hooks(ctx, url):
+    """自检：https 回源拿到响应头时握手必然已经完成，此时没有握手时间戳，说明 urllib3
+    已不再经 ssl_context.wrap_socket() 握手，分阶段计时失效。之后 phases 只保留能测到的段，
+    error_stage 不再猜测（记 unknown），并且每个进程只告警一次。自检本身出错同样按失效处理。
+    """
+    global _timing_hooks_active, _hooks_warned
+    if _timing_hooks_active is not None or ctx is None:
+        return
+    try:
+        # http 上游不经过这个 SSLContext；经 HTTP(S)_PROXY 时 requests 改用 ProxyManager，
+        # 连接池参数也不带 ssl_context。两种情况都不是钩子失效。
+        if not url.lower().startswith('https://') or requests.utils.get_environ_proxies(url):
+            return
+        _timing_hooks_active = ctx.tls_ended is not None
+    except Exception:
+        _timing_hooks_active = False
+    if not _timing_hooks_active and not _hooks_warned:
+        _hooks_warned = True
+        sys.stderr.write('[gh-proxy] timing hooks inactive: '
+                         'phases reduced to ttfb_ms/transfer_ms, error_stage unknown\n')
 
 
-def _mark_stage(name):
-    """记录已成功走完的阶段，失败时据此判断卡在哪一步。"""
-    stages = getattr(_phase_local, 'stages', None)
-    if stages is None:
-        stages = set()
-        _phase_local.stages = stages
-    stages.add(name)
+def _tls_marks():
+    """握手开始/结束相对请求起点的秒数；握手未开始或计时不可用时返回 None。"""
+    ctx = getattr(_phase_local, 'ctx', None)
+    started = getattr(_phase_local, 'started', None)
+    if ctx is None or started is None or ctx.tls_started is None or _timing_hooks_active is False:
+        return None
+    return ctx.tls_started - started, (None if ctx.tls_ended is None else ctx.tls_ended - started)
 
 
 def _collect_phases(header_s=None):
-    phases = getattr(_phase_local, 'phases', None) or {}
-    connect_s = phases.get('connect_s', 0.0)
-    tls_s = phases.get('tls_s', 0.0)
-    collected = {
-        'connect_ms': round(connect_s * 1000, 1),
-        'tls_ms': round(tls_s * 1000, 1),
-    }
+    """各阶段毫秒数。header_s 是从发出请求到收到响应头的耗时。
+
+    没有握手时间戳（http 上游、经代理、钩子失效或测试替身）时只给出能测到的段：
+    省略 connect_ms/tls_ms，ttfb_ms 包含建连时间。
+    """
+    marks = _tls_marks()
+    collected = {}
+    if marks is not None:
+        collected['connect_ms'] = round(max(0.0, marks[0]) * 1000, 1)
+        if marks[1] is not None:
+            collected['tls_ms'] = round(max(0.0, marks[1] - marks[0]) * 1000, 1)
     if header_s is not None:
         # 请求发出 -> 收到响应头，扣除建连与握手，避免与上面两段重复计时
-        collected['ttfb_ms'] = round(max(0.0, header_s - connect_s - tls_s) * 1000, 1)
+        handshake_s = marks[1] if marks is not None and marks[1] is not None else 0.0
+        collected['ttfb_ms'] = round(max(0.0, header_s - handshake_s) * 1000, 1)
     return collected
 
 
@@ -200,14 +224,20 @@ def _exc_errno(e):
 
 
 def _error_stage(e):
-    """判定失败发生在哪一步，而不是只看异常类型。"""
+    """判定失败发生在哪一步，而不是只看异常类型。
+
+    握手时间戳给出边界：没进入握手是 connect，进入但没完成是 tls，握手完成后才失败是 header。
+    没有时间戳可用（http 上游、经代理、计时钩子失效或测试替身）时记 unknown，不猜。
+    """
     for item in _exc_chain(e):
         if isinstance(item, socket.gaierror):
             return 'dns'
-    stages = getattr(_phase_local, 'stages', set())
-    if 'connect' not in stages:
+    ctx = getattr(_phase_local, 'ctx', None)
+    if ctx is None or _timing_hooks_active is False:
+        return 'unknown'
+    if ctx.tls_started is None:
         return 'connect'
-    if 'tls' not in stages and 'tls_skipped' not in stages:
+    if ctx.tls_ended is None:
         return 'tls'
     return 'header'
 
@@ -217,72 +247,60 @@ _UPSTREAM_OUTCOME = {
     'connect': 'upstream_connect_error',
     'tls': 'upstream_tls_error',
     'header': 'upstream_header_error',
+    'unknown': 'upstream_error',
 }
 
 
-class _TimedHTTPConnection(HTTPConnection):
-    def _new_conn(self):
-        started = time.perf_counter()
-        try:
-            conn = super()._new_conn()
-        finally:
-            _record_phase('connect_s', time.perf_counter() - started)
-        _mark_stage('connect')
-        # plain HTTP 没有 TLS 阶段，显式标记跳过，避免等响应头失败被归到 tls
-        _mark_stage('tls_skipped')
-        return conn
+class _TimedSSLContext(ssl.SSLContext):
+    """在 TLS 握手前后打点的 SSLContext。
 
+    urllib3 握手时调用 `ssl_context.wrap_socket()`——标准库的公开方法：被调用的时刻
+    ≈ TCP 建连完成，返回的时刻 = 握手完成。握手抛异常时只有 tls_started 被写入，
+    _error_stage 据此把失败归到 tls 阶段。参数与返回值原样透传，不改任何握手行为。
+    """
 
-class _TimedHTTPSConnection(HTTPSConnection):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._tcp_s = 0.0
+    tls_started = None
+    tls_ended = None
 
-    def _new_conn(self):
-        started = time.perf_counter()
-        try:
-            conn = super()._new_conn()
-        finally:
-            self._tcp_s = time.perf_counter() - started
-            _record_phase('connect_s', self._tcp_s)
-        _mark_stage('connect')
-        return conn
-
-    def connect(self):
-        started = time.perf_counter()
-        try:
-            super().connect()
-        finally:
-            # urllib3 把 TCP 与 TLS 都放在 connect() 里，TLS 取差值近似
-            _record_phase('tls_s', max(0.0, time.perf_counter() - started - self._tcp_s))
-        _mark_stage('tls')
-
-
-class _TimedHTTPConnectionPool(HTTPConnectionPool):
-    ConnectionCls = _TimedHTTPConnection
-
-
-class _TimedHTTPSConnectionPool(HTTPSConnectionPool):
-    ConnectionCls = _TimedHTTPSConnection
+    def wrap_socket(self, *args, **kwargs):
+        self.tls_started = time.perf_counter()
+        sock = super().wrap_socket(*args, **kwargs)
+        self.tls_ended = time.perf_counter()
+        return sock
 
 
 class _TimedAdapter(HTTPAdapter):
-    def init_poolmanager(self, *args, **kwargs):
-        super().init_poolmanager(*args, **kwargs)
-        classes = dict(self.poolmanager.pool_classes_by_scheme)
-        classes.update({'http': _TimedHTTPConnectionPool, 'https': _TimedHTTPSConnectionPool})
-        self.poolmanager.pool_classes_by_scheme = classes
+    """把 _TimedSSLContext 交给 urllib3（HTTPSConnection(ssl_context=...)）。
+
+    只重写 init_poolmanager 追加一个连接池参数，与 requests-toolbelt 的
+    SourceAddressAdapter 同一写法；urllib3 自己的连接类照常运行。
+    """
+
+    def __init__(self, ssl_context):
+        self.ssl_context = ssl_context
+        super().__init__()
+
+    def init_poolmanager(self, connections, maxsize, block=False, **pool_kwargs):
+        super().init_poolmanager(connections, maxsize, block, ssl_context=self.ssl_context, **pool_kwargs)
 
 
 def _new_session():
     """新建回源用的 Session，挂上计时适配器。
 
     独立成模块级函数，测试用它替换上游（相当于替换 requests.request）。
+    计时适配器构造失败时保留 requests 默认适配器：只丢 phases，不影响代理。
+    校验与 requests 默认一致（certifi 的 CA、校验主机名），只是换成能打点的上下文。
     """
     session = requests.Session()
-    adapter = _TimedAdapter()
-    session.mount('https://', adapter)
-    session.mount('http://', adapter)
+    try:
+        ctx = _TimedSSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.load_verify_locations(certifi.where())
+        session.mount('https://', _TimedAdapter(ctx))
+        # 失败路径拿不到 session，_session_request 从这里取上下文
+        session.ghp_ssl_ctx = ctx
+    except Exception as e:
+        session.ghp_ssl_ctx = None
+        sys.stderr.write('[gh-proxy] timing disabled: %s\n' % type(e).__name__)
     return session
 
 
@@ -292,13 +310,18 @@ def _session_request(**kwargs):
     返回 (response, session, 到响应头的耗时)，调用方负责关闭 session。
     """
     session = _new_session()
-    started = time.perf_counter()
+    # 失败时 session 已被关闭且调用方拿不到它，握手时间戳与请求起点放在线程局部，
+    # 供 _error_stage / _collect_phases 读取
+    _phase_local.ctx = getattr(session, 'ghp_ssl_ctx', None)
+    _phase_local.started = time.perf_counter()
     try:
         resp = session.request(**kwargs)
     except Exception:
         _close_quietly(session)
         raise
-    return resp, session, time.perf_counter() - started
+    header_s = time.perf_counter() - _phase_local.started
+    _check_timing_hooks(_phase_local.ctx, kwargs.get('url') or '')
+    return resp, session, header_s
 
 
 @app.before_request

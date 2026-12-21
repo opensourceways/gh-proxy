@@ -43,13 +43,25 @@ def _defined_tests(path):
 # 明确不挂性质的用例（必须写理由），键是 文件::用例。
 # test_observability.py 里锁 S6 三条性质的用例已在用例上方标性质；下面只登记
 # 辅助用例：它们覆盖的是性质背后的内部细节（_collect_phases 的算术、_TimedAdapter
-# 的池类装配、本地真实连接的计时），不对应性质清单里的任何一句，不单独挂编号，CI 里照常跑。
+# 把 SSLContext 交给 urllib3、握手打点、本地真实连接的计时、钩子失效的降级），
+# 不对应性质清单里的任何一句，不单独挂编号，CI 里照常跑。
 # 新增的观测性用例要么标 `# 性质：S6-xx`，要么加进这个集合并写明理由。
 _OBSERVABILITY_AUXILIARY = {
-    "test_collect_phases_subtracts_connect_and_tls",
-    "test_collect_phases_without_connection_is_all_ttfb",
-    "test_timed_adapter_uses_timed_pools",
+    "test_collect_phases_subtracts_connect_and_handshake",
+    "test_collect_phases_without_handshake_marks_is_all_ttfb",
+    "test_four_phases_when_handshake_marks_exist",
+    "test_timed_adapter_hands_ssl_context_to_urllib3",
+    "test_wrap_socket_records_handshake_and_passes_through",
+    "test_failed_handshake_leaves_no_end_mark",
     "test_connect_and_ttfb_against_local_server",
+    "test_connect_refused_is_classified_as_connect",
+    "test_https_upstream_handshake_marks_flow_through_urllib3",
+    "test_bad_certificate_is_classified_as_tls",
+    "test_working_hooks_are_confirmed_once",
+    "test_hook_loss_degrades_phases_and_warns_once",
+    "test_http_upstream_and_proxies_do_not_trigger_self_check",
+    "test_self_check_error_counts_as_inactive",
+    "test_timing_adapter_failure_keeps_default_session",
 }
 DECLARED_OFF = {
     f"test_observability.py::{name}":
