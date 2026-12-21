@@ -1,0 +1,13 @@
+# 回源与 Web 框架的版本锁定。app/main.py 的分阶段计时依赖 requests/urllib3 的公开接口
+# （HTTPAdapter.init_poolmanager、SSLContext.wrap_socket），升级前先跑 tests/test_observability.py。
+# 两套底座各锁一组已验证过的组合（py3.7：guysoft/uwsgi-nginx:python3.7；
+# py3.12：tiangolo/uwsgi-nginx-flask:python3.12，CI 默认）。统一底座后删掉不用的那组。
+flask==2.2.5; python_version < "3.9"
+werkzeug==2.2.3; python_version < "3.9"
+requests==2.31.0; python_version < "3.9"
+urllib3==2.0.7; python_version < "3.9"
+flask==3.1.3; python_version >= "3.9"
+requests==2.34.2; python_version >= "3.9"
+urllib3==2.8.1; python_version >= "3.9"
+# certifi 不锁：只用到 where()，保留 CA 证书随时间更新
+certifi

@@ -102,6 +102,12 @@ def _set_upstream(url):
 
 
 def _write_access_log(fields):
+    """同步写一行 JSON 到 stdout 并 flush（约 500 B，一次 write 系统调用）。
+
+    不做异步/缓冲：访问日志的用途是故障后复盘，worker 被 harakiri/重启杀掉时缓冲里的行会丢；
+    stdout 阻塞只发生在容器日志链路本身卡住，那时 nginx/uWSGI 自己的日志同样会阻塞。
+    流式请求在响应发完后才写（见 AccessLogStream），不影响客户端延迟。
+    """
     payload = {
         'ts': datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z'),
     }
@@ -221,6 +227,10 @@ def _exc_errno(e):
     text = str(innermost)
     name = type(innermost).__name__
     return None, _redact('%s: %s' % (name, text) if text else name)
+
+
+class UpstreamProtocolError(Exception):
+    """上游响应头不合法（如非数字的 Content-Length），按 header 阶段失败处理。"""
 
 
 def _error_stage(e):
@@ -657,6 +667,10 @@ def proxy(u, allow_redirects=False, hop=0):
             content_length = int(raw_content_length) if raw_content_length is not None else None
         except ValueError:
             content_length = None
+        if raw_content_length is not None and content_length is None:
+            # 非法 Content-Length 是上游的协议错误，不能按未知长度放行：那会跳过 size_limit，
+            # 而且这个头原样转给客户端后 nginx 也会判为无效响应。按上游失败处理。
+            raise UpstreamProtocolError('invalid Content-Length: %r' % raw_content_length[:32])
 
         if content_length is not None and content_length > size_limit:
             g.kind = 'redirect'
@@ -704,6 +718,9 @@ def proxy(u, allow_redirects=False, hop=0):
         # “等响应头被 reset”误记成“连不上”。
         if isinstance(e, ConnectionError):
             stage = _error_stage(e)
+            g.outcome = _UPSTREAM_OUTCOME[stage]
+        elif isinstance(e, UpstreamProtocolError):
+            stage = 'header'
             g.outcome = _UPSTREAM_OUTCOME[stage]
         else:
             stage = None

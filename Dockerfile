@@ -12,7 +12,9 @@ LABEL maintainer="hunshcn <hunsh.cn@gmail.com>"
 # wrap_socket 时自动降级（phases 只剩 ttfb_ms/transfer_ms，error_stage 记 unknown），
 # 并在 stderr 告警一次。升级 flask/requests/urllib3 后请跑 tests/test_observability.py，
 # 确认真实握手用例仍能拆出 connect_ms / tls_ms。
-RUN pip install flask requests certifi
+# 依赖版本锁定在 requirements.txt（按底座 Python 版本分两组）。
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install -r /tmp/requirements.txt
 
 COPY ./app /app
 WORKDIR /app

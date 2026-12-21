@@ -420,14 +420,21 @@ class ObservabilityTest(_TimingStateMixin, unittest.TestCase):
         self.assertTrue(self.fake.closed)
 
     # 性质：S6-02 每个请求恰好写一行访问日志
-    def test_invalid_content_length_does_not_fail(self):
+    # 性质：S6-03 outcome、error_stage、errno 由失败阶段与异常链决定，http 上游不误标为 tls
+    def test_invalid_content_length_is_an_upstream_header_error(self):
+        # 非法的 Content-Length 不能按未知长度放行（会绕过大小上限），按 header 阶段失败处理
         self.fake = FakeResp([b'abc'], headers={'Content-Length': 'abc'})
-        _, body, exc, recs = self._call()
+        resp, body, exc, recs = self._call()
         self.assertIsNone(exc)
-        self.assertEqual(body, b'abc')
+        self.assertEqual(resp.status_code, 500)
         self.assertEqual(len(recs), 1)
-        self.assertEqual(recs[0]['outcome'], 'ok')
-        self.assertIsNone(recs[0]['content_length'])
+        self.assertEqual(recs[0]['status'], 500)
+        self.assertEqual(recs[0]['outcome'], 'upstream_header_error')
+        self.assertEqual(recs[0]['error_stage'], 'header')
+        self.assertEqual(recs[0]['error'], 'UpstreamProtocolError')
+        self.assertIn('invalid Content-Length', recs[0]['error_detail'])
+        self.assertTrue(self.fake.closed)
+        self.assertTrue(self.session.closed)
 
     # 性质：S6-02 每个请求恰好写一行访问日志
     def test_error_response_is_still_logged(self):

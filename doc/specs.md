@@ -174,7 +174,7 @@ S1 与 S2-09 是**直接打在真实 `app/main.py` 上的有界穷举**（`forma
 
 - 模型：`formal/passthrough.py`
 - 被建模文件：`app/main.py`
-- blob：`694b47430cee824caf18b807167c7ad755b3069c`
+- blob：`a2bc092ed542c95612ca92dc165cebd98159c79b`
 - 界限：上游状态码 ∈ {200, 206, 301, 302, 401, 403, 404, 500, 502}（9 种）
   × 上游头子集 ⊆ {`Content-Type`, `Set-Cookie`, `X-From`, `ETag`, `Cache-Control`,
   `WWW-Authenticate`, `Content-Encoding`}（2⁷ = 128 种）× 上游 body 长度 ∈ {0, 1, 8, 4096, 65536}（5 种）
@@ -386,7 +386,7 @@ errno 取异常链上第一个带 errno 的 OSError。
 
 ### 界限
 
-失败 ∈ {DNS 失败, 连接被拒, 握手失败, 响应头前断开, 响应体中断, http 上游失败, 第二跳失败}。
+失败 ∈ {DNS 失败, 连接被拒, 握手失败, 响应头前断开, 非法响应头（Content-Length）, 响应体中断, http 上游失败, 第二跳失败}。
 
 ### 断言
 
