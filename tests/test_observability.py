@@ -542,6 +542,72 @@ class TimingHooksTest(_TimingStateMixin, unittest.TestCase):
             main._check_timing_hooks(_Ctx(None, None), 'http://github.com/x')
         self.assertIsNone(main._timing_hooks_active)  # http 上游不握手，同理
 
+    # 性质：S6-03 outcome、error_stage、errno 由失败阶段与异常链决定，http 上游不误标为 tls
+    def test_http_upstream_failure_through_session_request_is_unknown(self):
+        # 对端 accept 后立即关闭：TCP 已连上、卡在等响应头。握手从未发生，不能记成 connect
+        srv = socket.socket()
+        srv.bind(('127.0.0.1', 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+
+        def accept_then_close():
+            try:
+                conn, _ = srv.accept()
+                conn.close()
+            except OSError:
+                pass
+
+        thread = threading.Thread(target=accept_then_close)
+        thread.daemon = True
+        thread.start()
+        main._reset_phases()
+        try:
+            with self.assertRaises(requests.ConnectionError) as cm:
+                main._session_request(method='GET', url='http://127.0.0.1:%d/x' % port, timeout=5)
+        finally:
+            thread.join(timeout=5)
+            srv.close()
+        self.assertIsNone(main._phase_local.ctx)
+        self.assertEqual(main._error_stage(cm.exception), 'unknown')
+
+    # 性质：S6-03 outcome、error_stage、errno 由失败阶段与异常链决定，http 上游不误标为 tls
+    def test_proxied_request_does_not_record_handshake_context(self):
+        class Session(object):
+            ghp_ssl_ctx = _Ctx(None, None)
+
+            def request(self, **kwargs):
+                raise requests.ConnectionError(ConnectionRefusedError(111, 'refused'))
+
+            def close(self):
+                pass
+
+        orig_new_session = main._new_session
+        main._new_session = lambda: Session()
+        saved = {k: os.environ.get(k) for k in
+                 ('HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy')}
+        try:
+            for key in saved:
+                os.environ.pop(key, None)
+            main._reset_phases()
+            with self.assertRaises(requests.ConnectionError) as cm:
+                main._session_request(method='GET', url=URL, timeout=5)
+            self.assertIs(main._phase_local.ctx, Session.ghp_ssl_ctx)
+            self.assertEqual(main._error_stage(cm.exception), 'connect')
+
+            os.environ['HTTPS_PROXY'] = 'http://proxy:3128'
+            main._reset_phases()
+            with self.assertRaises(requests.ConnectionError) as cm:
+                main._session_request(method='GET', url=URL, timeout=5)
+            self.assertIsNone(main._phase_local.ctx)
+            self.assertEqual(main._error_stage(cm.exception), 'unknown')
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+            main._new_session = orig_new_session
+
     def test_self_check_error_counts_as_inactive(self):
         def boom(url, no_proxy=None):
             raise RuntimeError('proxy env parse failed')

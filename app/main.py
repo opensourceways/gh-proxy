@@ -144,6 +144,15 @@ def _reset_phases():
     _phase_local.started = None
 
 
+def _handshake_uses_ctx(url):
+    """这次回源的 TLS 握手是否会经过我们注入的 SSLContext。
+
+    http 上游不握手；设了 HTTP(S)_PROXY 时 requests 改用 ProxyManager，连接池参数也不带
+    ssl_context。两种情况下 ctx 上的时间戳都不存在，不能拿来做阶段判断。
+    """
+    return url.lower().startswith('https://') and not requests.utils.get_environ_proxies(url)
+
+
 def _check_timing_hooks(ctx, url):
     """自检：https 回源拿到响应头时握手必然已经完成，此时没有握手时间戳，说明 urllib3
     已不再经 ssl_context.wrap_socket() 握手，分阶段计时失效。之后 phases 只保留能测到的段，
@@ -153,9 +162,8 @@ def _check_timing_hooks(ctx, url):
     if _timing_hooks_active is not None or ctx is None:
         return
     try:
-        # http 上游不经过这个 SSLContext；经 HTTP(S)_PROXY 时 requests 改用 ProxyManager，
-        # 连接池参数也不带 ssl_context。两种情况都不是钩子失效。
-        if not url.lower().startswith('https://') or requests.utils.get_environ_proxies(url):
+        # http 上游、经代理都不是钩子失效，不做判断
+        if not _handshake_uses_ctx(url):
             return
         _timing_hooks_active = ctx.tls_ended is not None
     except Exception:
@@ -320,9 +328,17 @@ def _session_request(**kwargs):
     返回 (response, session, 到响应头的耗时)，调用方负责关闭 session。
     """
     session = _new_session()
+    url = kwargs.get('url') or ''
     # 失败时 session 已被关闭且调用方拿不到它，握手时间戳与请求起点放在线程局部，
-    # 供 _error_stage / _collect_phases 读取
-    _phase_local.ctx = getattr(session, 'ghp_ssl_ctx', None)
+    # 供 _error_stage / _collect_phases 读取。只有握手真的会经过这个 SSLContext 时才记它，
+    # 否则「没有握手时间戳」会把 http 上游 / 经代理的失败误判成 connect。
+    ctx = getattr(session, 'ghp_ssl_ctx', None)
+    try:
+        if not _handshake_uses_ctx(url):
+            ctx = None
+    except Exception:
+        ctx = None
+    _phase_local.ctx = ctx
     _phase_local.started = time.perf_counter()
     try:
         resp = session.request(**kwargs)
@@ -330,7 +346,7 @@ def _session_request(**kwargs):
         _close_quietly(session)
         raise
     header_s = time.perf_counter() - _phase_local.started
-    _check_timing_hooks(_phase_local.ctx, kwargs.get('url') or '')
+    _check_timing_hooks(_phase_local.ctx, url)
     return resp, session, header_s
 
 
