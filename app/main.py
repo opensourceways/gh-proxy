@@ -700,7 +700,7 @@ def proxy(u, allow_redirects=False, hop=0):
         return response
     except Exception as e:
         waited_ms = int((time.perf_counter() - phase_started) * 1000)
-        # 按已完成的阶段判断卡在哪一步；只看异常类型会把
+        # 按握手时间戳判断卡在哪一步；只看异常类型会把
         # “等响应头被 reset”误记成“连不上”。
         if isinstance(e, ConnectionError):
             stage = _error_stage(e)
