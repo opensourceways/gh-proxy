@@ -19,11 +19,12 @@ class FakeUpstreamResponse:
         self.raw = None
 
 from app import main as ghproxy
+from matrix_support import FakeSession
 
 
 @pytest.fixture
 def upstream(monkeypatch):
-    """记录每次 requests.request，按队列返回预设响应。"""
+    """替换回源 Session 工厂，记录每次上游调用，按队列返回预设响应。"""
     calls = []
     responses = []
 
@@ -31,7 +32,7 @@ def upstream(monkeypatch):
         calls.append({"method": method, "url": url, "headers": kwargs.get("headers")})
         return responses.pop(0) if responses else FakeUpstreamResponse()
 
-    monkeypatch.setattr(ghproxy.requests, "request", fake_request)
+    monkeypatch.setattr(ghproxy, "_new_session", lambda: FakeSession(fake_request))
     return calls, responses
 
 
@@ -151,7 +152,7 @@ def test_upstream_error_becomes_500_with_message(client, gh, monkeypatch):
     def boom(**kwargs):
         raise RuntimeError("upstream down token=abc123")
 
-    monkeypatch.setattr(ghproxy.requests, "request", boom)
+    monkeypatch.setattr(ghproxy, "_new_session", lambda: FakeSession(boom))
 
     resp = client.get("/github.com/octocat/Hello-World/archive/master.zip")
 
@@ -213,7 +214,7 @@ def test_error_body_is_plain_text_and_mentions_host_path_in_stderr(client, gh, m
     def boom(**kwargs):
         raise _requests.exceptions.ConnectionError("cannot reach https://github.com/x?token=abc123")
 
-    monkeypatch.setattr(ghproxy.requests, "request", boom)
+    monkeypatch.setattr(ghproxy, "_new_session", lambda: FakeSession(boom))
     resp = client.get("/github.com/octocat/Hello-World/archive/master.zip?token=abc123")
     err = capsys.readouterr().err
 

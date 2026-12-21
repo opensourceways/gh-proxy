@@ -13,13 +13,11 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 
 PROP_TAG_RE = re.compile(
-    r"((?:^# 性质：(S\d-\d+)\s+(.+)\n)+)((?:@[^\n]*\n)*)def (test_\w+)\(",
+    r"((?:^[ \t]*# 性质：(S\d-\d+)\s+(.+)\n)+)((?:[ \t]*@[^\n]*\n)*)[ \t]*def (test_\w+)\(",
     re.MULTILINE)
-PROP_LINE_RE = re.compile(r"^# 性质：(S\d-\d+)\s+(.+)$", re.MULTILINE)
+PROP_LINE_RE = re.compile(r"^[ \t]*# 性质：(S\d-\d+)\s+(.+)$", re.MULTILINE)
 FORBIDDEN_IN_TESTS = {"size_limit", "CHUNK_SIZE"}
 HARNESS_FILES = {"test_doc_traceability.py"}
-# 明确不挂性质的用例（必须写理由），键是 文件::用例
-DECLARED_OFF = {}
 
 
 def _tagged_cases():
@@ -40,6 +38,37 @@ def _defined_tests(path):
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     return {n.name for n in ast.walk(tree)
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")}
+
+
+# 明确不挂性质的用例（必须写理由），键是 文件::用例。
+# test_observability.py 里锁 S6 三条性质的用例已在用例上方标性质；下面只登记
+# 辅助用例：它们覆盖的是性质背后的内部细节（_collect_phases 的算术、_TimedAdapter
+# 把 SSLContext 交给 urllib3、握手打点、本地真实连接的计时、钩子失效的降级），
+# 不对应性质清单里的任何一句，不单独挂编号，CI 里照常跑。
+# 新增的观测性用例要么标 `# 性质：S6-xx`，要么加进这个集合并写明理由。
+_OBSERVABILITY_AUXILIARY = {
+    "test_collect_phases_subtracts_connect_and_handshake",
+    "test_collect_phases_without_handshake_marks_is_all_ttfb",
+    "test_four_phases_when_handshake_marks_exist",
+    "test_timed_adapter_hands_ssl_context_to_urllib3",
+    "test_wrap_socket_records_handshake_and_passes_through",
+    "test_failed_handshake_leaves_no_end_mark",
+    "test_connect_and_ttfb_against_local_server",
+    "test_connect_refused_is_classified_as_connect",
+    "test_https_upstream_handshake_marks_flow_through_urllib3",
+    "test_bad_certificate_is_classified_as_tls",
+    "test_working_hooks_are_confirmed_once",
+    "test_hook_loss_degrades_phases_and_warns_once",
+    "test_http_upstream_and_proxies_do_not_trigger_self_check",
+    "test_self_check_error_counts_as_inactive",
+    "test_timing_adapter_failure_keeps_default_session",
+}
+DECLARED_OFF = {
+    f"test_observability.py::{name}":
+        "观测性辅助用例：只覆盖 S6 性质背后的内部细节（阶段算术 / 适配器装配），不单独挂编号"
+    for name in _defined_tests(REPO / "tests" / "test_observability.py")
+    if name in _OBSERVABILITY_AUXILIARY
+}
 
 
 def _rows():
@@ -71,7 +100,8 @@ def test_property_sentences_are_consistent():
 def test_every_test_file_is_accounted_for():
     files = {p.name for p in (REPO / "tests").glob("test_*.py")}
     tagged_files = {case[0] for cases in _tagged_cases().values() for case in cases}
-    orphans = sorted(files - tagged_files - HARNESS_FILES)
+    declared_off_files = {key.partition("::")[0] for key in DECLARED_OFF}
+    orphans = sorted(files - tagged_files - declared_off_files - HARNESS_FILES)
     assert not orphans, f"这些测试文件既没标性质也不在豁免表：{orphans}"
 
 
@@ -123,7 +153,7 @@ def test_mutation_rows_match_their_property():
     for row in _rows():
         if row["property"] not in tagged:
             problems.append(f"{row['property']} 没有用例声明它")
-        file_part, _, func = row["must_fail"].partition("::")
+        file_part, func = row["must_fail"].split("::")[0], row["must_fail"].split("::")[-1]
         path = REPO / file_part
         if not path.exists() or func not in _defined_tests(path):
             problems.append(f"{row['property']} 的用例不存在：{row['must_fail']}")
@@ -135,7 +165,7 @@ def test_registered_rows_declare_layer_gap():
     problems = []
     for row in _rows():
         if row.get("unit"):
-            path_part, _, func = row["unit"].partition("::")
+            path_part, func = row["unit"].split("::")[0], row["unit"].split("::")[-1]
             if not (REPO / path_part).exists() or func not in _defined_tests(REPO / path_part):
                 problems.append(f"{row['property']}: unit 用例不存在")
         elif not row.get("why_no_unit", "").strip():

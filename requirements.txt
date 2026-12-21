@@ -1,0 +1,9 @@
+# 基础镜像固定为 tiangolo/uwsgi-nginx-flask:python3.12（与 CI build-image 和生产镜像一致）。
+# app/main.py 的分阶段计时依赖 requests/urllib3 的公开接口
+# （HTTPAdapter.init_poolmanager、SSLContext.wrap_socket），升级前先跑 tests/test_observability.py。
+flask==3.1.3
+werkzeug==3.1.9
+requests==2.34.2
+urllib3==2.8.1
+# certifi 不锁：只用到 where()，保留 CA 证书随时间更新
+certifi

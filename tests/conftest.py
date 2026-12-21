@@ -28,9 +28,8 @@ class _ImportTimeResponse:
 
 
 _original_get = requests.get
-# 用例会 monkeypatch ghproxy.requests.request（同一个模块对象），
-# 自起服务自己的出站请求必须绕开这个补丁，否则测的是假上游而不是真实 HTTP。
-_original_request = requests.request
+# 用例替换的是 ghproxy._new_session（回源 Session 工厂），requests.request 本身
+# 不被改动，自起服务的出站请求可以直接使用。
 requests.get = lambda *args, **kwargs: _ImportTimeResponse()
 try:
     from app import main as ghproxy  # noqa: E402  pylint: disable=wrong-import-position
@@ -72,7 +71,7 @@ class _RealClient:
 
     def _request(self, method, path, **kwargs):
         kwargs.setdefault("allow_redirects", False)
-        return _RealResponse(_original_request(method, self.base + path, timeout=10, **kwargs))
+        return _RealResponse(requests.request(method, self.base + path, timeout=10, **kwargs))
 
     def get(self, path, **kwargs):
         return self._request("GET", path, **kwargs)
